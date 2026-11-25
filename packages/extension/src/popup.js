@@ -1,130 +1,135 @@
-// The popup: choose a room and relay, add this tab to it, manage allowed sites.
-
-import { isRoom } from '../../protocol/src/index.js';
+// Shared toolbar and detached panel. Settings owns membership; the editor follows the active room.
+import { controlsSettings, createEditor } from './controls.js';
 import { permissionFor, siteOf } from './allowlist.js';
+import { isRoom } from '../../protocol/src/index.js';
 
 const $ = (id) => document.getElementById(id);
-const ask = (request) =>
-  chrome.runtime.sendMessage(request).then((reply) => {
-    if (reply?.error) throw new Error(reply.error);
-
-    return reply;
-  });
 const LAST_KEY = 'token-sync:last';
+const detached = location.pathname.endsWith('/controls.html');
+const fixed = detached ? controlsSettings(location.search) : null;
 
-/** The tab the popup was opened on, read once up front so the click handler can ask for permission straight away. */
-let tab = null;
-let listedKey = '';
-
-function say(text) {
-  if ($('status').textContent !== text) $('status').textContent = text;
-}
-
-function renderSites(room, listed) {
-  // Rebuilding the list would throw away keyboard focus on a Remove button;
-  // only rebuild when the list itself changed.
-  const key = `${room}|${listed.join(',')}`;
-  if (key === listedKey) return;
-  listedKey = key;
-  const sites = $('sites');
-  sites.replaceChildren();
-  if (!listed.length) {
-    const none = document.createElement('ed-text-passage');
-    none.append(Object.assign(document.createElement('p'), { textContent: 'None yet.' }));
-    sites.append(none);
-  }
-  for (const allowed of listed) {
-    const row = document.createElement('ed-cluster');
-    row.setAttribute('justify', 'between');
-    const label = document.createElement('ed-text-passage');
-    label.append(Object.assign(document.createElement('p'), { textContent: allowed }));
-    const remove = document.createElement('ed-button');
-    remove.setAttribute('size', 'sm');
-    remove.setAttribute('text', `Remove ${allowed}`);
-    remove.addEventListener('click', () => ask({ type: 'forget-site', room, site: allowed }).then(render, (error) => say(`Couldn't remove ${allowed}: ${error.message}`)));
-    row.append(label, remove);
-    sites.append(row);
-  }
-}
-
-/** “1 tab”, “3 other tabs”. */
-function tabsLabel(count, adjective = '') {
-  return `${count} ${adjective ? `${adjective} ` : ''}tab${count === 1 ? '' : 's'}`;
-}
-
-async function render() {
-  try {
-    const { session, status, lists } = await ask({ type: 'status' });
-    const tabIds = session?.tabIds ?? [];
-    const enrolled = Boolean(tab && tabIds.includes(tab.id));
-    const others = tabIds.length - (enrolled ? 1 : 0);
-    const site = siteOf(tab?.url ?? '');
-    const here = enrolled && site && lists[session.room]?.includes(site) && await chrome.permissions.contains({ origins: [permissionFor(site)] });
-    const typed = String($('room').value).trim();
-    const switching = Boolean(session && typed && (typed !== session.room || String($('relay').value).trim() !== session.relay));
-    const connection = `${status.state}${status.error ? `: ${status.error}` : ''}`;
-    $('sync').disabled = !site || (here && !switching);
-    $('sync').setAttribute('text', session && !switching ? 'Add this tab to the room' : 'Preview this tab in the room');
-    $('stop').disabled = !enrolled;
-    $('stop-all').disabled = !session;
-    $('controls').disabled = !(session?.room || isRoom(typed));
-    $('stop-all').setAttribute('text', tabIds.length > 1 ? `Stop all ${tabIds.length} tabs` : 'Stop every tab');
-    if (!site) say("This page can't be previewed. Token Sync works on http and https pages.");
-    else if (switching) say(`Switching to room “${typed}” stops the ${tabsLabel(tabIds.length)} in room “${session.room}”.`);
-    else if (here) say(`Previewing room “${session.room}” on this tab${others ? ` and ${tabsLabel(others, 'other')}, all updating together` : ''} (${connection}). Hold \\ on a page to compare.`);
-    else if (session) say(`Room “${session.room}” is live on ${tabsLabel(tabIds.length)} (${connection}). Add this one and it updates with them.`);
-    else if (status.error) say(status.error);
-    else say(`Not previewing. ${site} will be added to the room's allowed sites.`);
-    const room = typed || session?.room;
-    renderSites(room, (room && lists[room]) || []);
-  } catch (error) {
-    say(`The extension's background isn't answering (${error.message}). Close and reopen this popup.`);
-  }
-}
-
-function startPreview(event) {
-  event.preventDefault();
-  const site = siteOf(tab?.url ?? '');
-  const room = String($('room').value).trim();
-  const relay = String($('relay').value).trim();
-  if (!site) return;
-  // Ask for this one site first, synchronously inside the click: Firefox only
-  // honours the request there. The prompt may close this popup, so the
-  // background is told what to do once the permission arrives.
-  const granted = chrome.permissions.request({ origins: [permissionFor(site)] });
-  ask({ type: 'sync', tabId: tab.id, url: tab.url, room, relay }).catch((error) => say(`Couldn't start: ${error.message}`));
-  chrome.storage.local.set({ [LAST_KEY]: { room, relay } });
-  granted.then(
-    (yes) => (yes ? render() : say(`Token Sync needs permission for ${site} to preview it. Nothing changed.`)),
-    (error) => say(`Couldn't ask for permission: ${error.message}`),
-  );
-}
-
-/** The controls window, for the room being previewed (or the one typed in). */
-async function openControls() {
-  const { session } = await ask({ type: 'status' }).catch(() => ({}));
-  const typed = String($('room').value).trim();
-  const room = typed || session?.room;
-  const relay = typed && typed !== session?.room ? String($('relay').value).trim() : (session?.relay ?? String($('relay').value).trim());
-  const url = chrome.runtime.getURL(`controls.html?${new URLSearchParams({ room, relay })}`);
-  await chrome.windows.create({ url, type: 'popup', width: 480, height: 900 }).catch(() => chrome.tabs.create({ url }));
+async function ask(request) {
+  const reply = await chrome.runtime.sendMessage(request);
+  if (reply?.error) throw new Error(reply.error);
+  return reply;
 }
 
 async function start() {
-  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (detached && !fixed.ok) throw new Error(fixed.error);
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const site = detached ? null : siteOf(tab?.url ?? '');
+  document.documentElement.toggleAttribute('data-window', detached);
+  let session = null;
+  let hubOpen = false;
+  let editorOpen = false;
+  let notice = '';
+  let listKey;
+  let permissionKey;
+  let pendingRefresh = 0;
+  const typedRoom = () => String($('room').value ?? '').trim();
+  const typedRelay = () => String($('relay').value ?? '').trim();
+  function indicator() {
+    const connected = editorOpen && (detached || hubOpen);
+    const label = connected ? 'Room connected' : 'Room disconnected';
+    const dot = $('connection');
+    dot.toggleAttribute('data-open', connected);
+    dot.setAttribute('aria-label', label);
+    dot.title = label;
+  }
+  const joinEditor = await createEditor((state) => { editorOpen = state === 'open'; indicator(); });
   const saved = (await chrome.storage.local.get(LAST_KEY))[LAST_KEY];
-  const { session } = await ask({ type: 'status' }).catch(() => ({}));
-  $('room').value = session?.room ?? saved?.room ?? '';
-  $('relay').value = session?.relay ?? saved?.relay ?? $('relay').value;
+  const initial = await ask({ type: 'status' });
+  $('room').value = (fixed?.ok && fixed.room) || initial.session?.room || saved?.room || '';
+  $('relay').value = (fixed?.ok && fixed.relay) || initial.session?.relay || saved?.relay || $('relay').value;
 
-  $('form').addEventListener('submit', startPreview);
-  $('stop').addEventListener('click', () => ask({ type: 'stop', tabId: tab.id }).then(render, (error) => say(`Couldn't stop: ${error.message}`)));
-  $('controls').addEventListener('click', openControls);
-  $('stop-all').addEventListener('click', () => ask({ type: 'stop' }).then(render, (error) => say(`Couldn't stop: ${error.message}`)));
-  $('room').addEventListener('input', render);
-  $('relay').addEventListener('input', render);
+  function view(settings) {
+    $('settings').hidden = !settings;
+    $('editor').hidden = settings;
+    $('settings-button').text = settings ? 'Back to editor' : 'Settings';
+    $('settings-button').setAttribute('aria-expanded', String(settings));
+    window.scrollTo(0, 0);
+  }
+  function say(message) {
+    notice = message;
+    $('status').textContent = message;
+  }
+  async function render() {
+    const revision = ++pendingRefresh;
+    try {
+      const { session: current, status, sites, lists } = await ask({ type: 'status' });
+      const enrolled = current?.tabIds.includes(tab?.id);
+      const allowed = enrolled && site && lists[current.room]?.includes(site) && await chrome.permissions.contains({ origins: [permissionFor(site)] });
+      if (revision !== pendingRefresh) return;
+      session = current;
+      const room = fixed?.ok ? fixed.room : session?.room;
+      const relay = fixed?.ok ? fixed.relay : session?.relay;
+      hubOpen = status.state === 'open';
+      joinEditor(room, relay);
+      indicator();
+      const switching = session && (typedRoom() !== session.room || typedRelay() !== session.relay);
+      $('sync').hidden = Boolean(allowed && !switching);
+      $('sync').disabled = !site || !isRoom(typedRoom()) || !typedRelay() || (allowed && !switching);
+      $('sync').text = switching ? 'Switch room' : session ? 'Add this tab' : 'Connect this tab';
+      $('stop').hidden = !enrolled;
+      $('stop-all').hidden = !session || detached;
+      $('controls').hidden = detached;
+      $('controls').disabled = !session && !isRoom(typedRoom());
+      $('form').hidden = detached;
+      const active = session && session.room === room && session.relay === relay ? sites : [];
+      const key = JSON.stringify(active);
+      if (listKey !== key) {
+        listKey = key;
+        $('sites').replaceChildren(...active.map(origin => {
+          const item = document.createElement('li');
+          item.textContent = new URL(origin).host;
+          return item;
+        }));
+        $('sites-empty').hidden = active.length > 0;
+      }
+      const allowedSites = lists[typedRoom()] ?? [];
+      const nextKey = JSON.stringify(allowedSites);
+      if (permissionKey !== nextKey) {
+        permissionKey = nextKey;
+        $('permissions').hidden = detached || !allowedSites.length;
+        $('allowed').items = allowedSites;
+        $('allowed').value = allowedSites[0] ?? '';
+      }
+      $('status').textContent = notice || (!detached && status.error) || (!detached && switching ? 'Switching rooms stops the current previews.' : detached ? `Room ${room}` : room ? '' : 'Choose a room to connect this tab.');
+      $('offline').hidden = !!room;
+    } catch (error) {
+      if (revision === pendingRefresh) {
+        hubOpen = false;
+        indicator();
+        say(error.message);
+      }
+    }
+  }
+  function action(request) {
+    notice = '';
+    return ask(request).then(render, error => say(error.message));
+  }
+  $('settings-button').addEventListener('click', () => view($('settings').hidden));
+  $('form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!site || $('sync').disabled) return;
+    const room = typedRoom(), relay = typedRelay();
+    const permission = chrome.permissions.request({ origins: [permissionFor(site)] });
+    action({ type: 'sync', tabId: tab.id, url: tab.url, room, relay });
+    chrome.storage.local.set({ [LAST_KEY]: { room, relay } });
+    permission.then(yes => yes ? render() : say('Site access was declined.'), error => say(error.message));
+  });
+  for (const id of ['room', 'relay']) $(id).addEventListener('input', () => { notice = ''; render(); });
+  $('stop').addEventListener('click', () => action({ type: 'stop', tabId: tab.id }));
+  $('stop-all').addEventListener('click', () => action({ type: 'stop' }));
+  $('forget').addEventListener('click', () => action({ type: 'forget-site', room: typedRoom(), site: $('allowed').value }));
+  $('controls').addEventListener('click', () => {
+    const url = chrome.runtime.getURL(`controls.html?${new URLSearchParams({ room: typedRoom(), relay: typedRelay() })}`);
+    chrome.windows.create({ url, type: 'popup', width: 480, height: 900 }).catch(() => chrome.tabs.create({ url }));
+  });
+  view(false);
   await render();
-  setInterval(render, 1500); // connection state changes while the popup is open
+  setInterval(render, 1500);
 }
-
-start();
+start().catch(error => {
+  $('token-status').textContent = `Could not open Token Sync: ${error.message}`;
+});

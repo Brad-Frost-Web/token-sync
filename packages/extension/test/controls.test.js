@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { controlsSettings, controlsStatus, scopeTo } from '../src/controls.js';
+import { controlsSettings, pickerHex, scopeTo } from '../src/controls.js';
 
 test('the controls window reads its room and relay, and refuses a bad one', () => {
   assert.deepEqual(controlsSettings('?room=detach&relay=http%3A%2F%2F127.0.0.1%3A8787'), {
@@ -32,8 +32,8 @@ test('a snapshot request keeps its own shape', () => {
   assert.equal(sent[0].scope, undefined);
 });
 
-test('the status line says where changes go and who is listening', () => {
-  assert.match(controlsStatus({ room: 'detach', state: 'open', tabs: 5 }), /room “detach”\. 5 tabs in this browser are previewing it/);
-  assert.match(controlsStatus({ room: 'detach', state: 'open', tabs: 0 }), /No tab in this browser/);
-  assert.match(controlsStatus({ room: 'detach', state: 'closed', error: 'refused' }), /Lost the relay \(refused\)/);
+test('the color editor accepts both hex formats and leaves other CSS colors to the value editor', () => {
+  assert.equal(pickerHex('#AbC'), '#AAbbCC');
+  assert.equal(pickerHex('#123456'), '#123456');
+  assert.equal(pickerHex('rgb(255, 0, 0)'), '');
 });

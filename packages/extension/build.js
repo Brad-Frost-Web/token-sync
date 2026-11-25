@@ -22,10 +22,10 @@ export function buildExtension(out = join(REPO_ROOT, 'dist/extension')) {
   script('background.js', 'background.js');
   script('content-entry.js', 'content.js');
   script('popup.js', 'popup.js');
-  script('controls-entry.js', 'controls.js');
   cpSync(join(HERE, 'manifest.json'), join(out, 'manifest.json'));
   cpSync(join(HERE, 'popup.html'), join(out, 'popup.html'));
-  cpSync(join(HERE, 'controls.html'), join(out, 'controls.html'));
+  cpSync(join(HERE, 'popup.html'), join(out, 'controls.html'));
+  cpSync(join(HERE, 'panel.css'), join(out, 'panel.css'));
 
   const components = packageRoot('@brad-frost-web/eddie-web-components');
   cpSync(join(components, 'cdn'), join(out, 'eddie/components/cdn'), { recursive: true });

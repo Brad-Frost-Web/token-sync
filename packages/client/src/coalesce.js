@@ -7,10 +7,11 @@
 
 /**
  * @param {(props: Record<string, string>) => void} send
- * @param {{ maxPerSecond?: number, timers?: { now(): number, setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: unknown): void } }} [options]
+ * @param {{ maxPerSecond?: number, deduplicate?: boolean, timers?: { now(): number, setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: unknown): void } }} [options]
  */
 export function createCoalescer(send, {
   maxPerSecond = 10,
+  deduplicate = true,
   timers = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(/** @type {any} */ (id)) },
 } = {}) {
   if (!(maxPerSecond > 0)) throw new Error('token-sync: maxPerSecond must be a positive number');
@@ -48,7 +49,7 @@ export function createCoalescer(send, {
     /** Queue these values; they go out in the next free slot, merged with anything else queued. */
     push(props) {
       for (const [key, value] of Object.entries(props)) {
-        if (sent[key] === value && !(key in pending)) continue;
+        if (deduplicate && sent[key] === value && !(key in pending)) continue;
         pending[key] = value;
       }
       schedule();

@@ -236,8 +236,10 @@ export function createHub({ chrome, createTransport = createRemoteTransport, con
     const own = ['popup.html', 'controls.html'].map((page) => chrome.runtime?.getURL?.(page)).filter(Boolean);
     if (sender.tab && !own.some((page) => sender.url?.startsWith(page))) throw new Error('requests come from the popup');
     switch (request?.type) {
-      case 'status':
-        return { session, status, lists: await lists() };
+      case 'status': {
+        const origins = [...ports.keys()].map((port) => siteOf(port.sender?.url ?? port.sender?.tab?.url ?? ''));
+        return { session, status, lists: await lists(), sites: [...new Set(origins.filter(Boolean))].sort() };
+      }
       case 'sync':
         return (await requestSync(request)) ?? { ok: true };
       case 'stop':
