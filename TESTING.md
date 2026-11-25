@@ -93,6 +93,14 @@ npm run relay
 3. Select **Preview this tab in the room**, and allow the site when Chrome asks.
 4. Send changes from the source page (opened with `?relay=http://127.0.0.1:8787`, in the same room), the phone remote or the CLI.
 
+### Several live products and the full token editor
+
+Use one Chrome profile. Rebuild the extension, then click its reload button in `chrome://extensions`. Start the demo and relay as above. Open the [relay source](http://127.0.0.1:4321/demo/source.html?relay=http://127.0.0.1:8787) once and keep it open for **Reset every tab**.
+
+On each product, open Token Sync and join the same room. After the first site, **Add this tab to the room** uses the existing room settings. Allow each site when Chrome asks. Open **Open token controls** from the popup and leave **Send to every site, whatever its theme** on. Use **Theme** for Eddie’s grouped controls or **Individual tokens** to filter by CSS property name, enter a value and press **Apply token**.
+
+For a visible check, try `--ed-theme-color-background-default` with `#d8eaff` on bradfrost.com and atomicdesigncourse.com. Add more product tabs to the same room. Each page shows the tokens its CSS uses. **Stop this tab** restores just that product. **Reset every tab** in the original source restores all connected pages and keeps them in the room.
+
 ## 7. Theme scope (2 minutes)
 
 The target page wears `bfw`. An edit made for another theme is kept but not shown.

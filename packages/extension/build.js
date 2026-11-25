@@ -5,8 +5,9 @@
 // rather than loaded from a CDN: the components' and recipes' self-contained
 // CDN builds, and the bfw theme's tokens, base styles and fonts.
 
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { readCustomProperties } from '../cli/src/css.js';
 import { createRequire } from 'node:module';
 import { bundle, REPO_ROOT } from '../../tools/bundle.js';
 
@@ -34,6 +35,18 @@ export function buildExtension(out = join(REPO_ROOT, 'dist/extension')) {
   for (const path of ['bfw/build/css', 'bfw/css', 'core/css', 'core/fonts']) {
     cpSync(join(tokens, path), join(out, 'eddie/tokens', path), { recursive: true });
   }
+
+  const themes = {};
+  const sheets = [];
+  for (const theme of readdirSync(tokens).sort()) {
+    const file = join(tokens, theme, 'build/css', theme + '.css');
+    if (!existsSync(file)) continue;
+    const css = readFileSync(file, 'utf8');
+    sheets.push(css);
+    themes[theme] = [...new Set(readCustomProperties(css).map(({ name }) => name).filter((name) => name.startsWith('--ed-')))].sort();
+  }
+  writeFileSync(join(out, 'themes.css'), sheets.join('\n'));
+  writeFileSync(join(out, 'tokens.json'), JSON.stringify(themes));
 
   return out;
 }

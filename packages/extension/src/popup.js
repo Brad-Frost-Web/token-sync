@@ -56,15 +56,16 @@ async function render() {
   try {
     const { session, status, lists } = await ask({ type: 'status' });
     const tabIds = session?.tabIds ?? [];
-    const here = Boolean(tab && tabIds.includes(tab.id));
-    const others = tabIds.length - (here ? 1 : 0);
+    const enrolled = Boolean(tab && tabIds.includes(tab.id));
+    const others = tabIds.length - (enrolled ? 1 : 0);
     const site = siteOf(tab?.url ?? '');
+    const here = enrolled && site && lists[session.room]?.includes(site) && await chrome.permissions.contains({ origins: [permissionFor(site)] });
     const typed = String($('room').value).trim();
-    const switching = Boolean(session && typed && typed !== session.room);
+    const switching = Boolean(session && typed && (typed !== session.room || String($('relay').value).trim() !== session.relay));
     const connection = `${status.state}${status.error ? `: ${status.error}` : ''}`;
     $('sync').disabled = !site || (here && !switching);
     $('sync').setAttribute('text', session && !switching ? 'Add this tab to the room' : 'Preview this tab in the room');
-    $('stop').disabled = !here;
+    $('stop').disabled = !enrolled;
     $('stop-all').disabled = !session;
     $('controls').disabled = !(session?.room || isRoom(typed));
     $('stop-all').setAttribute('text', tabIds.length > 1 ? `Stop all ${tabIds.length} tabs` : 'Stop every tab');
@@ -121,6 +122,7 @@ async function start() {
   $('controls').addEventListener('click', openControls);
   $('stop-all').addEventListener('click', () => ask({ type: 'stop' }).then(render, (error) => say(`Couldn't stop: ${error.message}`)));
   $('room').addEventListener('input', render);
+  $('relay').addEventListener('input', render);
   await render();
   setInterval(render, 1500); // connection state changes while the popup is open
 }

@@ -153,20 +153,20 @@ export function createHub({ chrome, createTransport = createRemoteTransport, con
   }
 
   /** A sync waiting on the permission prompt; finished by onPermissionsAdded even if the popup closed. */
-  let pending = null;
+  const pending = new Map();
 
   async function requestSync(request) {
     const site = siteOf(request.url);
     if (site && (await chrome.permissions.contains({ origins: [permissionFor(site)] }))) return sync(request);
-    pending = { ...request, site };
+    pending.set(request.tabId, { ...request, site });
 
     return { pending: true };
   }
 
   async function onPermissionsAdded({ origins = [] }) {
-    if (pending && origins.includes(permissionFor(pending.site))) {
-      const request = pending;
-      pending = null;
+    for (const [id, request] of pending) {
+      if (!origins.includes(permissionFor(request.site))) continue;
+      pending.delete(id);
       await sync(request).catch((error) => (status = { ...status, error: error.message }));
     }
   }
@@ -200,6 +200,7 @@ export function createHub({ chrome, createTransport = createRemoteTransport, con
   }
 
   async function onTabRemoved(tabId) {
+    pending.delete(tabId);
     await stopTab(tabId, { tell: false });
   }
 

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Token Sync controls</title>
     <link rel="stylesheet" href="eddie/tokens/bfw/build/css/tokens.css" />
-    <link rel="stylesheet" href="eddie/tokens/bfw/build/css/bfw.css" />
+    <link rel="stylesheet" href="themes.css" />
     <link rel="stylesheet" href="eddie/tokens/bfw/css/fonts.css" />
     <link rel="stylesheet" href="eddie/tokens/core/css/base.css" />
     <script type="module" src="eddie/components/cdn/eddie.js"></script>
@@ -36,7 +36,19 @@
             <ed-section align="left">
               <ed-heading slot="header" tagName="h2">Tokens</ed-heading>
               <ed-text-passage slot="header"><p>Choose Theme to open the full set: colors, buttons, fonts, borders, radius, shadows, Random and Reset.</p></ed-text-passage>
-              <ed-r-theme-customizer id="customizer" behavior="controller" derive-endpoint=""></ed-r-theme-customizer>
+              <ed-r-theme-customizer id="customizer" behavior="controller" deriveEndpoint=""></ed-r-theme-customizer>
+            </ed-section>
+            <ed-section>
+              <ed-heading slot="header" tagName="h2">Individual tokens</ed-heading>
+              <form id="token-form">
+                <ed-stack gap="field">
+                  <ed-text-field id="filter" label="Find a token"></ed-text-field>
+                  <ed-select-field id="token" label="Token"></ed-select-field>
+                  <ed-text-field id="value" label="CSS value"></ed-text-field>
+                  <ed-button id="apply" type="submit" text="Apply token" disabled></ed-button>
+                  <ed-text-passage><p id="token-status" role="status"></p></ed-text-passage>
+                </ed-stack>
+              </form>
             </ed-section>
           </ed-stack>
         </ed-layout-container>

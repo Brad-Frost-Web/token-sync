@@ -5,8 +5,9 @@
 // other. Opened from the popup with the room and relay in its URL; it's an
 // extension page, so no web page can open it or choose its relay.
 
-import { isRoom } from '../../protocol/src/index.js';
+import { checkValue, inferType, isRoom } from '../../protocol/src/index.js';
 import { createRemoteTransport } from '../../client/src/transports.js';
+import { connect } from '../../client/src/connect.js';
 import { socketUrl } from './hub.js';
 
 /**
@@ -48,6 +49,7 @@ export function scopeTo(transport, everyTheme) {
 
 /** What the status line says. */
 export function controlsStatus({ room, state, error, tabs }) {
+  if (state === 'open' && error) return `Relay: ${error}`;
   if (state === 'open') {
     const listening = tabs === 0 ? 'No tab in this browser is previewing it yet' : `${tabs} tab${tabs === 1 ? '' : 's'} in this browser ${tabs === 1 ? 'is' : 'are'} previewing it`;
 
@@ -75,11 +77,16 @@ export async function startControls({ chrome = globalThis.chrome, document = glo
   };
   const transport = createRemoteTransport({
     url: settings.socket,
-    onStatus: ({ state }) => ((connection = { ...connection, state }), render()),
+    onStatus: ({ state }) => ((connection = { state, error: null }), render()),
     onRelayError: (error) => ((connection = { ...connection, error }), render()),
   });
   $('every-theme').addEventListener('change', (event) => (everyTheme = event.detail?.checked ?? $('every-theme').checked));
 
+  let refreshSelected = () => {};
+  const editorSession = connect({
+    room: settings.room, transport, role: 'controller',
+    onChange: (change) => refreshSelected(change),
+  });
   await customElements.whenDefined('ed-r-theme-customizer');
   const customizer = $('customizer');
   customizer.remoteTransport = scopeTo(transport, () => everyTheme);
@@ -90,10 +97,61 @@ export async function startControls({ chrome = globalThis.chrome, document = glo
     chrome.runtime
       .sendMessage({ type: 'status' })
       .then(({ session } = {}) => {
-        tabs = session?.room === settings.room ? (session.tabIds?.length ?? 0) : 0;
+        tabs = session?.room === settings.room && session.relay === settings.relay ? (session.tabIds?.length ?? 0) : 0;
         render();
       })
       .catch(() => {});
   await count();
   setInterval(count, 1500);
+  try {
+    const response = await fetch('tokens.json');
+    if (!response.ok) throw new Error('Token catalog unavailable');
+    const themes = await response.json();
+    const names = [...new Set(Object.values(themes).flat())].sort();
+    const theme = () => Object.keys(themes).find((name) => document.documentElement.classList.contains(name)) ?? 'bfw';
+    const token = $('token');
+    const value = $('value');
+    let draft = false;
+    value.addEventListener('input', () => { draft = true; });
+    const readValue = () => {
+      draft = false;
+      const name = token.value;
+      value.value = editorSession.props()[name] ?? getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      value.isError = false;
+      $('apply').disabled = !name;
+    };
+    refreshSelected = ({ changed, message }) => {
+      if (!draft && (message.op === 'reset' || changed.includes(token.value))) readValue();
+    };
+    function filterTokens() {
+      const query = String($('filter').value ?? '').trim().toLowerCase();
+      const matches = names.filter((name) => name.includes(query));
+      token.items = matches;
+      token.value = matches.includes(token.value) ? token.value : (matches[0] ?? '');
+      readValue();
+      $('token-status').textContent = `${matches.length} of ${names.length} tokens`;
+    }
+    $('filter').addEventListener('input', filterTokens);
+    token.addEventListener('change', readValue);
+    new MutationObserver(filterTokens).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    $('token-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const name = token.value;
+      if (!name) return;
+      const next = value.value.trim();
+      const original = getComputedStyle(document.documentElement).getPropertyValue(name);
+      const check = checkValue(next, inferType(original));
+      value.isError = !check.ok;
+      if (!check.ok || editorSession.locked || connection.state !== 'open') {
+        $('token-status').textContent = !check.ok ? check.reason : editorSession.locked ? 'The presenter locked this room.' : 'Wait for the relay to reconnect.';
+        return;
+      }
+      draft = false;
+      editorSession.set({ [name]: next }, { scope: everyTheme ? '*' : theme() });
+      $('token-status').textContent = `Sent ${name} to room “${settings.room}”.`;
+    });
+    filterTokens();
+  } catch (error) {
+    $('token-status').textContent = `Could not load the token editor: ${error.message}`;
+  }
 }

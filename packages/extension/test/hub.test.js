@@ -338,3 +338,17 @@ test('a session saved by the one-tab version is picked up as a room of one', asy
   assert.deepEqual(hub.session, { room: 'detach', relay: 'https://r.example', tabIds: [7] });
   assert.deepEqual(chrome.injected, [7]);
 });
+
+test('permission prompts for two products can complete in either order', async () => {
+  const chrome = fakeChrome({ granted: [] });
+  const hub = createHub({ chrome, createTransport: fakeTransport().create });
+  for (const tabId of [1, 2]) {
+    await hub.onMessage({ type: 'sync', tabId, url: tabs[tabId], room: 'demo', relay: 'https://relay.example' });
+  }
+  for (const id of [2, 1]) {
+    const origin = new URL(tabs[id]).origin + '/*';
+    chrome.grant(origin);
+    await hub.onPermissionsAdded({ origins: [origin] });
+  }
+  assert.deepEqual(hub.session.tabIds, [2, 1]);
+});

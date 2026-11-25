@@ -60,6 +60,9 @@ export function createCoalescer(send, {
     flush: schedule,
     /** Forget what was sent (after a reset, the room no longer holds those values). */
     forget() {
+      if (timer !== null) timers.clearTimeout(timer);
+      timer = null;
+      pending = {};
       for (const key of Object.keys(sent)) delete sent[key];
     },
   };
