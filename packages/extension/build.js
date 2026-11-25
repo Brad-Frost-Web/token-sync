@@ -7,7 +7,7 @@
 
 import { cpSync, existsSync, readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readCustomProperties } from '../cli/src/css.js';
+import { tokensFrom } from '../cli/src/css.js';
 import { createRequire } from 'node:module';
 import { bundle, REPO_ROOT } from '../../tools/bundle.js';
 
@@ -20,7 +20,6 @@ export function buildExtension(out = join(REPO_ROOT, 'dist/extension')) {
   mkdirSync(out, { recursive: true });
   const script = (entry, file) => writeFileSync(join(out, file), bundle(join(HERE, 'src', entry)));
   script('background.js', 'background.js');
-  script('content-entry.js', 'content.js');
   script('popup.js', 'popup.js');
   cpSync(join(HERE, 'manifest.json'), join(out, 'manifest.json'));
   cpSync(join(HERE, 'popup.html'), join(out, 'popup.html'));
@@ -37,14 +36,19 @@ export function buildExtension(out = join(REPO_ROOT, 'dist/extension')) {
   }
 
   const themes = {};
+  const presets = {};
   const sheets = [];
   for (const theme of readdirSync(tokens).sort()) {
     const file = join(tokens, theme, 'build/css', theme + '.css');
     if (!existsSync(file)) continue;
     const css = readFileSync(file, 'utf8');
     sheets.push(css);
-    themes[theme] = [...new Set(readCustomProperties(css).map(({ name }) => name).filter((name) => name.startsWith('--ed-')))].sort();
+    presets[theme] = Object.fromEntries(Object.entries(tokensFrom(css)).filter(([name]) => name.startsWith('--ed-')));
+    themes[theme] = Object.keys(presets[theme]).sort();
   }
+  // Inject a self-contained applier: only the preset ID crosses the relay.
+  const content = bundle(join(HERE, 'src/content.js'));
+  writeFileSync(join(out, 'content.js'), `(() => { const api = ${content}api.startContent({ presets: ${JSON.stringify(presets)} }); })();`);
   writeFileSync(join(out, 'themes.css'), sheets.join('\n'));
   writeFileSync(join(out, 'tokens.json'), JSON.stringify(themes));
 

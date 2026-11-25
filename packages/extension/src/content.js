@@ -9,12 +9,14 @@
 
 import { connect, createApplier, createFontLoader, createWipe, holdToCompare } from '../../client/src/index.js';
 import { createNotifier, lazyEddieAdapter } from '../../script/src/eddie.js';
+import { createEddieAdapter } from '../../adapter-eddie/src/adapter.js';
+import { PRESET_KEY, presetLayer } from './preset.js';
 import { PORT_NAME } from './constants.js';
 
 const HEARTBEAT_MS = 20000;
 const RECONNECT_ATTEMPTS = 5;
 
-export function startContent({ chrome = globalThis.chrome, document = globalThis.document, window = globalThis.window, timers = globalThis } = {}) {
+export function startContent({ chrome = globalThis.chrome, document = globalThis.document, window = globalThis.window, timers = globalThis, presets = {} } = {}) {
   if (globalThis.tokenSyncExtension) return globalThis.tokenSyncExtension;
   const listeners = new Set();
   let session = null;
@@ -32,12 +34,40 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
   // only what was applied, gone when the tab leaves the room.
   const fonts = createFontLoader({ document });
   const eddie = lazyEddieAdapter({ readComputed });
+  let presetId;
+  let presetAdapter;
   const applier = createApplier({
     root: document.documentElement,
     onApply: ({ changed }) => {
-      for (const name of changed) if (/font-family/.test(name)) fonts.ensure(document.documentElement.style.getPropertyValue(name));
+      for (const name of changed) if (/font-family/.test(name)) fonts.ensure(readComputed(name));
     },
-    resolve: eddie.resolve,
+    resolve(props) {
+      const { [PRESET_KEY]: theme, ...overrides } = props;
+      if (!Object.hasOwn(presets, theme)) {
+        presetId = undefined;
+        return eddie.resolve(overrides);
+      }
+      if (!presetId) eddie.resolve({});
+      const preset = presets[theme];
+      if (presetId !== theme) {
+        presetId = theme;
+        // Contract colors and type scale reference primitives in the preset.
+        // Subsequent knob edits are solved against the selected theme.
+        presetAdapter = createEddieAdapter({ readComputed(name) {
+          let value = preset[name];
+          const seen = new Set();
+          while (value && !seen.has(value)) {
+            seen.add(value);
+            const alias = /^var\((--[\w-]+)\)$/.exec(value);
+            if (!alias) return value;
+            value = preset[alias[1]];
+          }
+          return '';
+        } });
+      }
+      const result = presetAdapter.resolve(overrides);
+      return { ...result, props: { ...preset, ...result.props } };
+    },
     onResolved: createNotifier(document),
     transition: (update, { cause }) => (cause === 'hold' ? wipe(update) : update()),
     onRefuse: ({ name, value, reason }) => console.warn(`token-sync: refused ${name}: ${value} — ${reason}`),
@@ -84,6 +114,7 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
         room: frame.room,
         role: 'controller',
         applier,
+        baseline: presetLayer(presets),
         keyFor: eddie.keyFor,
         transport: {
           publish: (msg) => msg, // this page only applies

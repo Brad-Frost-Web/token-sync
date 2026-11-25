@@ -9,6 +9,7 @@ import { checkValue, inferType, isRoom } from '../../protocol/src/index.js';
 import { createRemoteTransport } from '../../client/src/transports.js';
 import { createCoalescer } from '../../client/src/coalesce.js';
 import { connect } from '../../client/src/connect.js';
+import { PRESET_KEY, presetLayer } from './preset.js';
 import { socketUrl } from './hub.js';
 
 /**
@@ -143,6 +144,37 @@ export async function createEditor(onConnection) {
     $('token-status').textContent = 'Applied.';
   });
   new MutationObserver(() => { edits.forget(); if (!dirty) readValue(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  // The recipe's outbound delta must start at the new preset, including
+  // when this editor is only catching up to a selection made elsewhere.
+  function syncCustomizerBaseline() {
+    customizer.syncPublishDamper.cancel();
+    customizer.syncPublished = customizer.buildExportData().overrides;
+    return customizer.syncPublished;
+  }
+  function showPublishedTheme(selected) {
+    customizer.selectTheme(selected);
+    syncCustomizerBaseline();
+    // ed-select-field retains its explicit value as items refresh.
+    const field = customizer.shadowRoot.querySelector('ed-select-field[label="Theme"]');
+    if (field) field.value = selected;
+  }
+  // The pinned Eddie recipe applies a named preset locally, then publishes
+  // only edited overrides. Its select field emits a non-bubbling change.
+  customizer.shadowRoot.addEventListener('change', (event) => {
+    if (!event.target.matches?.('ed-select-field[label="Theme"]') || !ready()) return;
+    const selected = event.target.value;
+    const editor = session;
+    queueMicrotask(() => {
+      if (editor !== session || !ready()) return;
+      edits.forget();
+      const base = theme();
+      const props = { [PRESET_KEY]: base };
+      // Saved/sandbox selections can carry edits on top of a stock preset.
+      const overrides = syncCustomizerBaseline();
+      if (!Object.hasOwn(themes, selected)) Object.assign(props, overrides);
+      session.set(props, { scope: scope() });
+    });
+  }, true);
   $('manual').open = true;
   filter();
 
@@ -155,6 +187,9 @@ export async function createEditor(onConnection) {
     session = null;
     customizer.room = '';
     customizer.remoteTransport = null;
+    // A stored sandbox belongs to this browser. Start from the room before
+    // letting the customizer publish edits for a newly opened connection.
+    showPublishedTheme('bfw');
     connection = 'closed';
     onConnection(connection);
     readValue();
@@ -170,8 +205,17 @@ export async function createEditor(onConnection) {
       onRelayError: (message) => { if (target === socket) $('token-status').textContent = message; },
     });
     session = connect({
-      room, transport, role: 'controller',
-      onChange: ({ changed, message }) => {
+      room, transport, role: 'controller', baseline: presetLayer(themes),
+      onChange: ({ changed, message, props }) => {
+        // Reopen a popup on the room's selected base, without emitting a new
+        // selection. The outbound bridge only listens for an actual UI change.
+        if (message.op === 'reset' || changed.includes(PRESET_KEY)) {
+          const selected = props[PRESET_KEY] ?? 'bfw';
+          if (Object.hasOwn(themes, selected) && (theme() !== selected || message.op === 'reset')) {
+            showPublishedTheme(selected);
+          }
+          if (!dirty) readValue();
+        }
         if (message.op === 'reset' || message.op === 'lock') edits.forget();
         if (!dirty && (message.op === 'reset' || changed.includes(token.value))) readValue();
         availability();

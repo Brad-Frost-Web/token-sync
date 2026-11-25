@@ -140,7 +140,7 @@ export function createRoomState() {
    * unscoped edits always count. Without it, every theme's edits count.
    * @param {(scope: string) => boolean} [inScope]
    */
-  function props(inScope = () => true) {
+  function props(inScope = () => true, baseline = null) {
     const newest = new Map();
     for (const entry of entries.values()) {
       if (entry.scope !== ALL && !inScope(entry.scope)) continue;
@@ -148,7 +148,14 @@ export function createRoomState() {
       if (!best || entry.ts > best.ts || (entry.ts === best.ts && String(entry.value) > String(best.value))) newest.set(entry.key, entry);
     }
 
-    return Object.fromEntries([...newest].filter(([, entry]) => entry.value !== null).map(([key, entry]) => [key, entry.value]));
+    const selected = baseline && newest.get(baseline.key);
+    const cutoff = selected && baseline.recognizes(selected.value) ? selected.ts : -Infinity;
+    const visible = {};
+    for (const [key, entry] of newest) {
+      if (entry.value === null || (entry.ts < cutoff && baseline.covers(key))) continue;
+      visible[key] = entry.value;
+    }
+    return visible;
   }
 
   /**
