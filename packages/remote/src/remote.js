@@ -3,19 +3,44 @@
 import { isRoom } from '../../protocol/src/index.js';
 
 /**
+ * The properties the remote sets. A room made for an audience allows only
+ * these (#37), so a crafted message can't reach any other token.
+ */
+export const REMOTE_PROPS = Object.freeze([
+  '--ed-theme-button-primary-color-background-default',
+  '--ed-theme-color-background-default',
+  '--ed-theme-border-radius-md',
+]);
+
+/** Pick one of each control at random: the remote's "Surprise me". */
+export function surprise({ buttons, backgrounds, maxRadius = 24, random = Math.random }) {
+  const pick = (list) => list[Math.floor(random() * list.length)];
+
+  return {
+    [REMOTE_PROPS[0]]: pick(buttons),
+    [REMOTE_PROPS[1]]: pick(backgrounds),
+    [REMOTE_PROPS[2]]: `${Math.round(random() * maxRadius)}px`,
+  };
+}
+
+/**
  * Read the room and relay from the remote's URL:
  * remote/?room=<code>&relay=<https url>
+ *
+ * `defaultRelay`: where the remote is served by the relay itself (the hosted
+ * Worker, #37), the link can leave out `relay` and the page's own origin is used.
  *
  * A link chooses the relay here, unlike the drop-in, because the remote only
  * ever sends: whoever opens a link joins the room that link names, on purpose.
  * @param {string} search
  * @param {string} [pageProtocol] the remote page's own protocol: an https page can't reach an http relay
+ * @param {string | null} [defaultRelay]
  * @returns {{ ok: true, room: string, socket: string } | { ok: false, error: string }}
  */
-export function remoteSettings(search, pageProtocol = 'http:') {
+export function remoteSettings(search, pageProtocol = 'http:', defaultRelay = null) {
   const params = new URLSearchParams(search);
   const room = params.get('room');
-  const relay = params.get('relay');
+  const relay = params.get('relay') ?? defaultRelay;
   if (!room || !isRoom(room)) return { ok: false, error: 'This link is missing its room code. Ask the presenter for the remote link again.' };
   if (!relay) return { ok: false, error: 'This link is missing its relay. Ask the presenter for the remote link again.' };
   let url;

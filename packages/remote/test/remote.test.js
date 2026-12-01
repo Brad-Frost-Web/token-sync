@@ -41,3 +41,16 @@ test('a relay living under a path keeps it for every endpoint', () => {
   assert.equal(relayEndpoint('https://x.example/relay/', 'rooms/r/socket').href, 'https://x.example/relay/rooms/r/socket');
   assert.equal(relayEndpoint('http://127.0.0.1:8787', 'rooms').href, 'http://127.0.0.1:8787/rooms');
 });
+
+test('surprise picks one of each control, inside the allowlist (#37)', async () => {
+  const { REMOTE_PROPS, surprise } = await import('../src/remote.js');
+  const props = surprise({ buttons: ['#111111'], backgrounds: ['#eeeeee'], random: () => 0.5 });
+  assert.deepEqual(Object.keys(props).sort(), [...REMOTE_PROPS].sort());
+  assert.equal(props['--ed-theme-border-radius-md'], '12px');
+});
+
+test('a remote served by the relay itself needs no relay= in its link (#37)', async () => {
+  const { remoteSettings } = await import('../src/remote.js');
+  const out = remoteSettings('?room=smashing', 'https:', 'https://relay.example');
+  assert.equal(out.socket, 'wss://relay.example/rooms/smashing/socket');
+});

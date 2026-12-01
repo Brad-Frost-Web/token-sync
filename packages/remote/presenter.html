@@ -1,0 +1,133 @@
+<!doctype html>
+<!-- eddie-template: ed-p-form — a single-column control form, without the site shell: the presenter's console for an audience room (#37) -->
+<html lang="en" class="bfw">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Token Sync presenter</title>
+    <link rel="stylesheet" href="https://unpkg.com/@brad-frost-web/eddie-design-tokens@0.70.0/bfw/build/css/tokens.css" />
+    <link rel="stylesheet" href="https://unpkg.com/@brad-frost-web/eddie-design-tokens@0.70.0/bfw/build/css/bfw.css" />
+    <link rel="stylesheet" href="https://unpkg.com/@brad-frost-web/eddie-design-tokens@0.70.0/bfw/css/fonts.css" />
+    <link rel="stylesheet" href="https://unpkg.com/@brad-frost-web/eddie-design-tokens@0.70.0/core/css/base.css" />
+    <script type="module" src="https://unpkg.com/@brad-frost-web/eddie-web-components@0.70.0/cdn/eddie.js"></script>
+  </head>
+  <body>
+    <ed-page>
+      <ed-main>
+        <ed-layout-container variant="narrow">
+          <ed-stack gap="section">
+            <ed-page-header>
+              <ed-heading slot="heading" enhance><h1>Token Sync presenter</h1></ed-heading>
+              Open an audience room, share its link, and keep the reset and pause buttons to hand.
+            </ed-page-header>
+
+            <ed-section align="left">
+              <ed-heading slot="header" tagName="h2">Room</ed-heading>
+              <ed-stack gap="field">
+                <ed-text-field
+                  id="room"
+                  label="Room code"
+                  value="smashing"
+                  fieldNote="Letters, digits or hyphens. This browser keeps the room's presenter key, so reopening this page reclaims the room."
+                ></ed-text-field>
+                <ed-button id="open" variant="primary" text="Open the room"></ed-button>
+                <ed-text-passage><p id="status" role="status">Not connected.</p></ed-text-passage>
+              </ed-stack>
+            </ed-section>
+
+            <ed-section align="left">
+              <ed-heading slot="header" tagName="h2">Audience</ed-heading>
+              <ed-stack gap="field">
+                <ed-text-passage><p>Audience link: <a id="link" href="">not ready yet</a></p></ed-text-passage>
+                <ed-cluster gap="inline">
+                  <ed-button id="reset" text="Reset everything" disabled></ed-button>
+                  <ed-button id="lock" text="Pause the audience" pressed="false" disabled></ed-button>
+                </ed-cluster>
+                <ed-text-passage>
+                  <p>Reset puts every connected tab back to its own theme. Pause makes the phones read-only until you press it again. To end the preview on your screen at once, choose <strong>Stop every tab</strong> in the extension.</p>
+                </ed-text-passage>
+              </ed-stack>
+            </ed-section>
+          </ed-stack>
+        </ed-layout-container>
+      </ed-main>
+    </ed-page>
+
+    <script type="module">
+      import { connect, createRemoteTransport } from '../client/src/index.js';
+      import { isRoom } from '../protocol/src/index.js';
+      import { REMOTE_PROPS, relayEndpoint } from './src/remote.js';
+
+      const $ = (id) => document.getElementById(id);
+      const say = (text) => ($('status').textContent = text);
+      const sameOrigin = document.querySelector('meta[name="token-sync-remote-relay"]')?.content === 'same-origin';
+      const relay = new URLSearchParams(location.search).get('relay') ?? (sameOrigin ? location.origin : null);
+      let session = null;
+
+      async function claim(room) {
+        const stored = `token-sync:presenter:${relay}:${room}`;
+        const kept = localStorage.getItem(stored);
+        if (kept) return kept;
+        const res = await fetch(relayEndpoint(relay, 'rooms'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ room, allow: REMOTE_PROPS }),
+        });
+        if (res.status === 409) throw new Error(`Room “${room}” already exists, and this browser doesn't hold its key. Choose another code.`);
+        if (!res.ok) throw new Error(`The relay said no (${res.status}).`);
+        const { presenterKey } = await res.json();
+        localStorage.setItem(stored, presenterKey);
+
+        return presenterKey;
+      }
+
+      await customElements.whenDefined('ed-button');
+      if (!relay) say('This page needs a relay: open it from the hosted relay, or add ?relay=<url>.');
+
+      $('open').addEventListener('click', async () => {
+        const room = String($('room').value ?? '').trim();
+        if (!relay) return;
+        if (!isRoom(room)) return say('Room codes are 1–64 letters, digits or hyphens.');
+        session?.close?.();
+        let presenterKey;
+        try {
+          presenterKey = await claim(room);
+        } catch (error) {
+          return say(error.message);
+        }
+        const socket = relayEndpoint(relay, `rooms/${encodeURIComponent(room)}/socket`);
+        socket.protocol = socket.protocol === 'https:' ? 'wss:' : 'ws:';
+        const transport = createRemoteTransport({
+          url: socket.href,
+          presenterKey,
+          onStatus: ({ state, presenter }) => {
+            const ready = state === 'open' && presenter;
+            $('reset').disabled = !ready;
+            $('lock').disabled = !ready;
+            if (state === 'open') say(presenter ? `Presenting room “${room}”.` : `Joined “${room}”, but the relay didn't accept this browser's key.`);
+            else if (state === 'closed') say('Lost the connection to the relay. Trying again…');
+          },
+          onRelayError: (message) => say(`The relay said: ${message}`),
+        });
+        session = connect({ room, transport, role: 'presenter', onChange: ({ locked }) => ($('lock').pressed = String(locked)) });
+        const link = new URL(sameOrigin ? '/remote/' : 'index.html', location.href);
+        link.searchParams.set('room', room);
+        if (!sameOrigin) link.searchParams.set('relay', relay);
+        $('link').href = link.href;
+        $('link').textContent = link.href;
+      });
+
+      $('reset').addEventListener('click', () => {
+        session?.reset();
+        say('Reset sent: every tab is back to its own theme.');
+      });
+      $('lock').addEventListener('click', () => {
+        if (!session) return;
+        if (session.locked) session.unlock();
+        else session.lock();
+        say(session.locked ? 'Paused: the phones are read-only until you press Pause again.' : 'Unpaused: the audience can change the page again.');
+      });
+    </script>
+  </body>
+</html>

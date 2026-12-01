@@ -12,12 +12,28 @@
 //
 // A room is deleted a day after its last connection closes.
 //
-// Not deployed from this repo yet: deploying is Brad's call (see README).
+// Audience scale (#37): `POST /rooms { room, allow }` fixes the properties
+// non-presenters may set. Rooms batch: sets land in the room at once and go
+// out merged every FLUSH_MS, to listeners only (a phone that says hello with
+// `quiet: true` gets the room at hello, then resets and locks). One address
+// may hold at most MAX_SOCKETS_PER_IP sockets in a room. The Worker also
+// serves the phone remote and the presenter page as static assets (see
+// wrangler.toml), so the audience link is this relay's own origin.
+//
+// Deploying is Brad's call (see README).
 
 import { isRoom } from '../../protocol/src/index.js';
-import { createRelayRoom, generatePresenterKey, generateRoomCode } from '../src/room.js';
+import { checkAllow, createRelayRoom, generatePresenterKey, generateRoomCode } from '../src/room.js';
 
 const IDLE_MS = 24 * 60 * 60 * 1000;
+/** How often a room hands out held sets: faster than a page shows them (3 a second). */
+const FLUSH_MS = 100;
+/** The room's snapshot is written to storage at most this often. */
+const PERSIST_MS = 1000;
+/** Sockets one address may hold in one room. Generous: a team can watch from one office. */
+const MAX_SOCKETS_PER_IP = 30;
+/** Non-presenter sets a room accepts a second, across everyone. */
+const MAX_ROOM_SETS_PER_SECOND = 200;
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...CORS } });
 
@@ -26,22 +42,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    // The bare origin goes to the remote, keeping the room: a short link to read off a slide.
+    if (request.method === 'GET' && url.pathname === '/') return Response.redirect(new URL(`/remote/${url.search}`, url).href, 302);
 
     if (request.method === 'POST' && url.pathname === '/rooms') {
       let requested;
+      let allowList;
       try {
         const text = await request.text();
-        if (text.length > 1024) return json(413, { error: 'body too large' });
-        requested = text ? JSON.parse(text).room : undefined;
+        if (text.length > 4096) return json(413, { error: 'body too large' });
+        ({ room: requested, allow: allowList } = text ? JSON.parse(text) ?? {} : {});
       } catch {
         return json(400, { error: 'body must be JSON' });
       }
       if (requested !== undefined && !isRoom(requested)) return json(400, { error: 'room must be 1–64 letters, digits or hyphens' });
+      const allow = checkAllow(allowList);
+      if (!allow.ok) return json(400, { error: allow.error });
       // A generated code that happens to exist already is simply retried.
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const room = requested ?? generateRoomCode();
         const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
-        const res = await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ room, presenterKey: generatePresenterKey() }) });
+        const res = await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ room, presenterKey: generatePresenterKey(), allow: allow.allow }) });
         if (res.status === 201) return json(201, await res.json());
         if (requested !== undefined) return json(409, { error: 'that room already exists' });
       }
@@ -72,25 +93,49 @@ function send(ws, text) {
 }
 
 export class TokenSyncRoom {
-  /** @param {DurableObjectState} ctx */
-  constructor(ctx) {
+  /** @param {DurableObjectState} ctx @param {{ MAX_SOCKETS_PER_IP?: string }} [env] */
+  constructor(ctx, env = {}) {
     this.ctx = ctx;
+    this.maxSocketsPerIp = Number(env.MAX_SOCKETS_PER_IP) || MAX_SOCKETS_PER_IP;
     /** @type {ReturnType<typeof createRelayRoom> | null} */
     this.core = null;
+    /**
+     * Each socket's rate-limit state, kept in memory: writing it to the
+     * socket's attachment on every message costs more than the message. The
+     * attachment holds only what hello settled (ready, presenter, quiet), so
+     * after hibernation a socket comes back with a fresh bucket.
+     * @type {Map<WebSocket, object>}
+     */
+    this.clients = new Map();
+    this.flushTimer = null;
+    this.persistedAt = 0;
+    this.dirty = false;
   }
 
   /** Rebuild the room core from storage — after creation, or after waking from hibernation. */
   async load() {
     if (this.core) return this.core;
-    const [room, presenterKey, restore] = await Promise.all([
+    const [room, presenterKey, restore, allow] = await Promise.all([
       this.ctx.storage.get('room'),
       this.ctx.storage.get('presenterKey'),
       this.ctx.storage.get('snapshot'),
+      this.ctx.storage.get('allow'),
     ]);
     if (!room || !presenterKey) return null;
-    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [] });
+    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [], allow: allow ?? null, batch: true, maxRoomSetsPerSecond: MAX_ROOM_SETS_PER_SECOND });
 
     return this.core;
+  }
+
+  /** This socket's state: from memory, or rebuilt from its attachment after a wake. */
+  client(ws) {
+    let client = this.clients.get(ws);
+    if (!client) {
+      client = { ...this.core.connect(), ...(ws.deserializeAttachment() ?? {}) };
+      this.clients.set(ws, client);
+    }
+
+    return client;
   }
 
   /** @param {Request} request */
@@ -99,8 +144,8 @@ export class TokenSyncRoom {
 
     if (pathname === '/init') {
       if (await this.ctx.storage.get('presenterKey')) return new Response('exists', { status: 409 });
-      const { room, presenterKey } = await request.json();
-      await this.ctx.storage.put({ room, presenterKey });
+      const { room, presenterKey, allow } = await request.json();
+      await this.ctx.storage.put({ room, presenterKey, allow: allow ?? null });
       await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
 
       return new Response(JSON.stringify({ room, presenterKey }), { status: 201 });
@@ -112,9 +157,12 @@ export class TokenSyncRoom {
 
     if (pathname === '/socket') {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('expected a WebSocket', { status: 426 });
+      // Tagged by address, so one machine can't open thousands of sockets.
+      const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+      if (this.ctx.getWebSockets(ip).length >= this.maxSocketsPerIp) return new Response('too many connections from this address', { status: 429 });
       const [client, server] = Object.values(new WebSocketPair());
-      this.ctx.acceptWebSocket(server);
-      server.serializeAttachment(core.connect());
+      this.ctx.acceptWebSocket(server, [ip]);
+      server.serializeAttachment({ ready: false, presenter: false, quiet: false });
       await this.ctx.storage.deleteAlarm();
 
       return new Response(null, { status: 101, webSocket: client });
@@ -123,27 +171,55 @@ export class TokenSyncRoom {
     return new Response('not found', { status: 404 });
   }
 
+  /** Send frames from the room core to whoever they're for. */
+  deliver(outbound, sender) {
+    for (const { to, frame } of outbound) {
+      const text = JSON.stringify(frame);
+      if (to === 'sender') {
+        send(sender, text);
+        continue;
+      }
+      this.dirty = true;
+      for (const other of this.ctx.getWebSockets()) {
+        const c = this.client(other);
+        if (c.ready && (to === 'all' || !c.quiet)) send(other, text);
+      }
+    }
+  }
+
+  /** Hand out held sets, and write the room to storage at most once a PERSIST_MS. */
+  async tick() {
+    this.flushTimer = null;
+    if (!this.core) return;
+    this.deliver(this.core.flush());
+    if (this.dirty && Date.now() - this.persistedAt >= PERSIST_MS) {
+      this.dirty = false;
+      this.persistedAt = Date.now();
+      await this.ctx.storage.put('snapshot', this.core.snapshot());
+    }
+    // Keep ticking while there's anything left to hand out or write.
+    if (this.core.pending || this.dirty) this.schedule();
+  }
+
+  schedule() {
+    if (!this.flushTimer) this.flushTimer = setTimeout(() => this.tick(), FLUSH_MS);
+  }
+
   /** @param {WebSocket} ws @param {string | ArrayBuffer} message */
   async webSocketMessage(ws, message) {
     const core = await this.load();
     if (!core) return ws.close(4404, 'no such room');
-    const client = ws.deserializeAttachment();
+    const client = this.client(ws);
+    const wasReady = client.ready;
     const outbound = core.receive(client, typeof message === 'string' ? message : '');
-    ws.serializeAttachment(client);
-    let changed = false;
-    for (const { to, frame } of outbound) {
-      const text = JSON.stringify(frame);
-      if (to === 'sender') send(ws, text);
-      else {
-        changed = true;
-        for (const other of this.ctx.getWebSockets()) if (other.deserializeAttachment()?.ready) send(other, text);
-      }
-    }
-    if (changed) await this.ctx.storage.put('snapshot', core.snapshot());
+    if (!wasReady && client.ready) ws.serializeAttachment({ ready: true, presenter: client.presenter, quiet: client.quiet });
+    this.deliver(outbound, ws);
+    if (core.pending || this.dirty) this.schedule();
   }
 
   /** @param {WebSocket} ws @param {number} code @param {string} reason */
   async webSocketClose(ws, code, reason) {
+    this.clients.delete(ws);
     // 1005 ("no status") and 1006 ("abnormal") describe what happened; they
     // may not be sent back. Answer those with a normal close.
     try {
