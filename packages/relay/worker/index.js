@@ -32,9 +32,9 @@ const FLUSH_MS = 100;
 const PERSIST_MS = 1000;
 /** Sockets one address may hold in one room. Generous: a team can watch from one office. */
 const MAX_SOCKETS_PER_IP = 30;
-/** Non-presenter sets a room accepts a second, across everyone. */
-const MAX_ROOM_SETS_PER_SECOND = 200;
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
+/** Properties non-presenters may set in a room each second, across everyone. */
+const MAX_ROOM_PROPS_PER_SECOND = 5000;
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...CORS } });
 
 export default {
@@ -42,8 +42,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-    // The bare origin goes to the remote, keeping the room: a short link to read off a slide.
-    if (request.method === 'GET' && url.pathname === '/') return Response.redirect(new URL(`/remote/${url.search}`, url).href, 302);
+    // The bare origin goes to the theme page, keeping the room: a short link to read off a slide.
+    if (request.method === 'GET' && url.pathname === '/') return Response.redirect(new URL(`/remote/theme${url.search}`, url).href, 302);
 
     if (request.method === 'POST' && url.pathname === '/rooms') {
       let requested;
@@ -71,6 +71,23 @@ export default {
     }
 
     const match = /^\/rooms\/([^/]+)(\/socket)?$/.exec(url.pathname);
+    if (match && isRoom(match[1]) && request.method === 'PUT' && !match[2]) {
+      // A presenter re-opening a room sends its current allowlist (#37).
+      let body;
+      try {
+        const text = await request.text();
+        if (text.length > 4096) return json(413, { error: 'body too large' });
+        body = JSON.parse(text);
+      } catch {
+        return json(400, { error: 'body must be JSON' });
+      }
+      const allow = checkAllow(body?.allow);
+      if (!allow.ok) return json(400, { error: allow.error });
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(match[1]));
+      const res = await stub.fetch('https://room/allow', { method: 'POST', body: JSON.stringify({ presenterKey: body?.presenterKey, allow: allow.allow }) });
+
+      return res.ok ? json(200, { room: match[1], allow: allow.allow }) : json(res.status, { error: await res.text() });
+    }
     if (match && isRoom(match[1])) {
       const stub = env.ROOMS.get(env.ROOMS.idFromName(match[1]));
       if (match[2]) return stub.fetch(new Request('https://room/socket', request));
@@ -122,7 +139,7 @@ export class TokenSyncRoom {
       this.ctx.storage.get('allow'),
     ]);
     if (!room || !presenterKey) return null;
-    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [], allow: allow ?? null, batch: true, maxRoomSetsPerSecond: MAX_ROOM_SETS_PER_SECOND });
+    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [], allow: allow ?? null, batch: true, maxRoomPropsPerSecond: MAX_ROOM_PROPS_PER_SECOND });
 
     return this.core;
   }
@@ -154,6 +171,15 @@ export class TokenSyncRoom {
     const core = await this.load();
     if (!core) return new Response('no such room', { status: 404 });
     if (pathname === '/exists') return new Response('ok');
+
+    if (pathname === '/allow') {
+      const { presenterKey, allow } = await request.json();
+      if (!core.isPresenterKey(presenterKey)) return new Response('only the presenter may change the allowlist', { status: 403 });
+      await this.ctx.storage.put('allow', allow ?? null);
+      core.setAllow(allow ?? null);
+
+      return new Response('ok');
+    }
 
     if (pathname === '/socket') {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('expected a WebSocket', { status: 426 });

@@ -30,7 +30,7 @@ import { MAX_PROPS, createRoomState, isSnapshotRequest, validateMessage } from '
 /** Longest frame accepted, in UTF-16 code units (what `string.length` counts). */
 export const MAX_FRAME_LENGTH = 16 * 1024;
 /** Most distinct custom properties one room may hold, so a room's state (and its stored snapshot) stays bounded. */
-export const MAX_ROOM_KEYS = 2000;
+export const MAX_ROOM_KEYS = 4000;
 /** How often one connection may ask for the room's state with an empty snapshot. */
 export const REQUEST_COOLDOWN_MS = 2000;
 
@@ -45,9 +45,14 @@ export const MAX_ALLOW = 64;
 export function checkAllow(allow) {
   if (allow === undefined || allow === null) return { ok: true, allow: null };
   if (!Array.isArray(allow) || allow.length === 0 || allow.length > MAX_ALLOW) return { ok: false, error: `allow must be a list of 1–${MAX_ALLOW} property names` };
-  if (!allow.every((name) => typeof name === 'string' && /^(--|contract:)[A-Za-z0-9_.-]{1,120}$/.test(name))) return { ok: false, error: 'allow may only name custom properties (--x) or contract: keys' };
+  if (!allow.every((name) => typeof name === 'string' && /^(--|contract:)[A-Za-z0-9_.-]{0,120}\*?$/.test(name) && name !== '--')) return { ok: false, error: 'allow may only name custom properties (--x) or contract: keys; a trailing * allows every name it starts' };
 
   return { ok: true, allow: [...new Set(allow)] };
+}
+
+/** Whether an allowlist (exact names, or prefixes ending in `*`) admits a name. */
+export function allows(list, name) {
+  return list.some((entry) => (entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : entry === name));
 }
 
 /**
@@ -66,7 +71,7 @@ export function checkAllow(allow) {
  *   restore?: object[],
  *   allow?: string[] | null,
  *   batch?: boolean,
- *   maxRoomSetsPerSecond?: number,
+ *   maxRoomPropsPerSecond?: number,
  * }} options `restore`: snapshot messages saved earlier (see `snapshot()`),
  *   for a host that was evicted and woke up again.
  *
@@ -77,17 +82,18 @@ export function checkAllow(allow) {
  *     calls `flush()` (on a timer it owns), instead of one frame per write
  *     to every listener. With a thousand phones in a room, per-write
  *     fan-out is what falls over.
- *   - `maxRoomSetsPerSecond`: a budget for the whole room's non-presenter
- *     sets, on top of each connection's rate. Over it, sets are dropped
- *     without a reply (a reply to each would cost what the budget saves).
+ *   - `maxRoomPropsPerSecond`: a budget for the whole room's non-presenter
+ *     sets, counted in properties (a whole random theme costs hundreds, one
+ *     slider one), on top of each connection's rate. Over it, sets are
+ *     dropped without a reply (a reply to each would cost what the budget saves).
  */
-export function createRelayRoom({ room, presenterKey, now = () => Date.now(), maxMessagesPerSecond = 20, restore = [], allow = null, batch = false, maxRoomSetsPerSecond = Infinity }) {
+export function createRelayRoom({ room, presenterKey, now = () => Date.now(), maxMessagesPerSecond = 20, restore = [], allow = null, batch = false, maxRoomPropsPerSecond = Infinity }) {
   const clock = createClock(now);
   const state = createRoomState();
-  const allowed = allow ? new Set(allow) : null;
+  let allowed = allow ? [...allow] : null;
   /** Accepted sets not yet handed out, merged by scope and role: key → message. */
   let pending = new Map();
-  const roomBucket = { tokens: maxRoomSetsPerSecond, refilled: now() };
+  const roomBucket = { tokens: maxRoomPropsPerSecond, refilled: now() };
   for (const msg of restore) {
     clock.observe(msg.ts);
     state.apply(msg);
@@ -103,13 +109,14 @@ export function createRelayRoom({ room, presenterKey, now = () => Date.now(), ma
 
   const error = (message) => [{ to: 'sender', frame: { kind: 'error', error: message } }];
 
-  /** Token bucket: refill at `rate` a second, spend one per message. */
-  function spend(bucket, rate) {
+  /** Token bucket: refill at `rate` a second, spend `cost` (at most a full bucket). */
+  function spend(bucket, rate, cost = 1) {
     const t = now();
     bucket.tokens = Math.min(rate, bucket.tokens + ((t - bucket.refilled) / 1000) * rate);
     bucket.refilled = t;
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
+    const price = Math.min(cost, rate);
+    if (bucket.tokens < price) return false;
+    bucket.tokens -= price;
 
     return true;
   }
@@ -167,7 +174,12 @@ export function createRelayRoom({ room, presenterKey, now = () => Date.now(), ma
       // hello, and resets and locks, but not everyone else's every change.
       client.quiet = frame.quiet === true;
 
-      return [{ to: 'sender', frame: { kind: 'welcome', presenter: client.presenter } }, ...catchUp()];
+      const welcome = { to: 'sender', frame: { kind: 'welcome', presenter: client.presenter } };
+      // A quiet phone only needs to know whether it may send: the lock, not
+      // the whole room, which a thousand phones joining would multiply.
+      if (client.quiet) return [welcome, ...catchUp({ withReset: false }).filter((o) => o.frame.msg.op !== 'set')];
+
+      return [welcome, ...catchUp()];
     }
     if (!client.ready) return error('say hello first');
     if (frame?.kind !== 'msg') return error('unknown frame kind');
@@ -175,7 +187,10 @@ export function createRelayRoom({ room, presenterKey, now = () => Date.now(), ma
     const { ts: _clientTs, ...sent } = frame.msg ?? {};
     // The room's budget is checked before any parsing work beyond the frame,
     // so a crowd over it costs the relay as little as possible.
-    if (sent.op === 'set' && !client.presenter && !spend(roomBucket, maxRoomSetsPerSecond)) return [];
+    if (sent.op === 'set' && !client.presenter) {
+      const cost = sent.props && typeof sent.props === 'object' ? Math.max(1, Object.keys(sent.props).length) : 1;
+      if (!spend(roomBucket, maxRoomPropsPerSecond, cost)) return [];
+    }
     const check = validateMessage(sent, { requireTs: false });
     if (!check.ok) return error(check.errors.join('; '));
     // Bad props are dropped one by one; the sender hears which.
@@ -183,7 +198,7 @@ export function createRelayRoom({ room, presenterKey, now = () => Date.now(), ma
     const refused = [...check.refused];
     if (allowed && unstamped.op === 'set' && !client.presenter) {
       for (const name of Object.keys(unstamped.props)) {
-        if (allowed.has(name)) continue;
+        if (allows(allowed, name)) continue;
         delete unstamped.props[name];
         refused.push({ name, reason: 'not open to the audience in this room' });
       }
@@ -236,6 +251,12 @@ export function createRelayRoom({ room, presenterKey, now = () => Date.now(), ma
     connect,
     receive,
     flush,
+    /** Change the allowlist (a presenter re-opening the room with a newer list). Pass a checked list. */
+    setAllow(list) {
+      allowed = list ? [...list] : null;
+    },
+    /** Whether a key is this room's presenter key. */
+    isPresenterKey: (key) => typeof key === 'string' && key.length > 0 && key === presenterKey,
     /** Whether sets are waiting for `flush()`. */
     get pending() {
       return pending.size > 0;

@@ -116,11 +116,11 @@ test('room codes and keys are well formed', () => {
 test('a room holds a bounded number of properties', () => {
   const { room, hello } = setup({ maxMessagesPerSecond: 1000 });
   const client = hello();
-  for (let batch = 0; batch < 5; batch += 1) {
+  for (let batch = 0; batch < 10; batch += 1) {
     const props = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`--k-${batch}-${i}`, '1px']));
     assert.equal(send(room, client, { op: 'set', from: 'controller', props })[0].to, 'listeners');
   }
-  assert.match(send(room, client, { op: 'set', from: 'controller', props: { '--one-too-many': '1px' } })[0].frame.error, /at most 2000/);
+  assert.match(send(room, client, { op: 'set', from: 'controller', props: { '--one-too-many': '1px' } })[0].frame.error, /at most 4000/);
   // A cleared key still holds its place, so it can come back in a full room.
   assert.equal(send(room, client, { op: 'set', from: 'controller', props: { '--k-0-0': null } })[0].to, 'listeners');
   assert.equal(send(room, client, { op: 'set', from: 'controller', props: { '--k-0-0': '2px' } })[0].to, 'listeners');
@@ -228,7 +228,7 @@ test('an allowlist limits what the audience may set; the presenter may set anyth
 });
 
 test("the room's budget drops sets past it silently, and refills", () => {
-  const { room, hello, tick } = setup({ maxRoomSetsPerSecond: 3 });
+  const { room, hello, tick } = setup({ maxRoomPropsPerSecond: 3 });
   const phones = [hello(), hello(), hello(), hello()];
   const sent = phones.map((p, i) => send(room, p, { op: 'set', from: 'controller', props: { '--a': `${i}px` } }));
   assert.equal(sent.filter((out) => out.length).length, 3);
@@ -244,4 +244,31 @@ test('allowlists are checked', async () => {
   assert.equal(checkAllow([]).ok, false);
   assert.equal(checkAllow(['color']).ok, false);
   assert.equal(checkAllow(['--a;}']).ok, false);
+});
+
+test('an allowlist entry ending in * admits every name it starts', () => {
+  const { room, hello } = setup({ allow: ['--ed-*', 'contract:*'] });
+  const phone = hello();
+  const out = send(room, phone, { op: 'set', from: 'controller', props: { '--ed-theme-x': '1px', 'contract:color.background-brand': '#112233', '--other': '1px' } });
+  assert.match(out[0].frame.error, /--other: not open/);
+  assert.deepEqual(Object.keys(out[1].frame.msg.props).sort(), ['--ed-theme-x', 'contract:color.background-brand']);
+});
+
+test('a quiet phone gets the lock at hello, not the whole room', () => {
+  const { room, hello } = setup();
+  const presenter = hello(KEY);
+  send(room, presenter, { op: 'set', from: 'presenter', props: { '--a': '1px' } });
+  send(room, presenter, { op: 'lock', from: 'presenter' });
+  const phone = room.connect();
+  const out = room.receive(phone, JSON.stringify({ kind: 'hello', quiet: true }));
+  assert.deepEqual(out.map((o) => o.frame.kind === 'msg' ? o.frame.msg.op : o.frame.kind), ['welcome', 'lock']);
+});
+
+test("the room's budget counts properties, so one whole theme costs more than one slider", () => {
+  const { room, hello } = setup({ maxRoomPropsPerSecond: 10 });
+  const a = hello();
+  const props = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`--k${i}`, '1px']));
+  assert.equal(send(room, a, { op: 'set', from: 'controller', props }).length, 1);
+  assert.deepEqual(send(room, hello(), { op: 'set', from: 'controller', props }), []);
+  assert.equal(send(room, hello(), { op: 'set', from: 'controller', props: { '--z': '1px' } }).length, 1);
 });

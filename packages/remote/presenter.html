@@ -57,7 +57,7 @@
     <script type="module">
       import { connect, createRemoteTransport } from '../client/src/index.js';
       import { isRoom } from '../protocol/src/index.js';
-      import { REMOTE_PROPS, relayEndpoint } from './src/remote.js';
+      import { AUDIENCE_ALLOW, relayEndpoint } from './src/remote.js';
 
       const $ = (id) => document.getElementById(id);
       const say = (text) => ($('status').textContent = text);
@@ -68,11 +68,24 @@
       async function claim(room) {
         const stored = `token-sync:presenter:${relay}:${room}`;
         const kept = localStorage.getItem(stored);
-        if (kept) return kept;
+        if (kept) {
+          // Re-opening: bring the room's allowlist up to this page's.
+          const res = await fetch(relayEndpoint(relay, `rooms/${encodeURIComponent(room)}`), {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ presenterKey: kept, allow: AUDIENCE_ALLOW }),
+          });
+          if (res.status === 404) {
+            localStorage.removeItem(stored);
+            return claim(room);
+          }
+          if (!res.ok) throw new Error(`The relay wouldn't update the room (${res.status}).`);
+          return kept;
+        }
         const res = await fetch(relayEndpoint(relay, 'rooms'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ room, allow: REMOTE_PROPS }),
+          body: JSON.stringify({ room, allow: AUDIENCE_ALLOW }),
         });
         if (res.status === 409) throw new Error(`Room “${room}” already exists, and this browser doesn't hold its key. Choose another code.`);
         if (!res.ok) throw new Error(`The relay said no (${res.status}).`);
@@ -111,7 +124,7 @@
           onRelayError: (message) => say(`The relay said: ${message}`),
         });
         session = connect({ room, transport, role: 'presenter', onChange: ({ locked }) => ($('lock').pressed = String(locked)) });
-        const link = new URL(sameOrigin ? '/remote/' : 'index.html', location.href);
+        const link = new URL(sameOrigin ? '/remote/theme' : 'theme.html', location.href);
         link.searchParams.set('room', room);
         if (!sameOrigin) link.searchParams.set('relay', relay);
         $('link').href = link.href;

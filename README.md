@@ -127,22 +127,22 @@ The remote is an Eddie page that joins the room as a controller. Anyone holding 
 Eddie's theme customizer can drive a room too (eddie-design-system#2447). It isn't in an Eddie release yet: `npm run eddie:develop` builds Eddie's develop branch locally, and <http://127.0.0.1:4321/demo/customizer.html> hosts it as a controller. See [TESTING.md](TESTING.md).
 ## Audience mode: a crowd on phones, changes only on your screen (#37)
 
-For a talk, the hosted relay serves the phone remote and a presenter console from its own origin:
+For a talk, the hosted relay serves the audience page and a presenter console from its own origin:
 
-- **Audience link:** `https://<relay>/?room=<code>` (redirects to `/remote/?room=<code>`). No `relay=` needed.
-- **Presenter console:** `https://<relay>/remote/presenter`. **Open the room** creates it with an allowlist of the remote's three properties and keeps the presenter key in that browser, so reopening reclaims it. **Reset everything** and **Pause the audience** (lock) live there.
+- **Audience link:** `https://<relay>/?room=<code>` redirects to `/remote/theme?room=<code>`: Eddie's full theme customizer (pick any theme, Random, every control), opened on load, joined to the room as a quiet controller. Every edit is sent for every theme (`*`); choosing a theme sends its name (`--token-sync-eddie-theme`), which the extension expands from the themes it carries. The simpler three-control remote is still at `/remote/?room=<code>`.
+- **Presenter console:** `https://<relay>/remote/presenter`. **Open the room** creates it with the audience allowlist (`--ed-*`, `contract:*`, `--token-sync-eddie-theme`) and keeps the presenter key in that browser. Reopening the room reclaims it and brings its allowlist up to date (`PUT /rooms/<room>` with the key). **Reset everything** and **Pause the audience** (lock) live there.
 - **Your screen:** connect your product tabs with the extension (room `<code>`, relay `https://<relay>`). Only tabs in the room change; nobody else's view of the sites does. **Stop every tab** in the extension ends the preview at once.
 
 What keeps a thousand phones safe:
 
-- Phones say hello as `quiet`: they get the room at hello, plus resets and locks, but not each other's changes.
+- Phones say hello as `quiet`: at hello they get only the lock, then resets and locks, never each other's changes.
 - The room batches: sets land at once and go out merged to listeners every 100 ms. A page shows at most 3 changes a second anyway.
-- The remote sends at most 4 messages a second; each connection is held to 20; the room accepts at most 200 audience sets a second and drops the rest silently.
-- The room's allowlist means a crafted message can't touch any other token. The presenter may still set anything.
-- One address may hold 30 sockets in a room (`MAX_SOCKETS_PER_IP` in `wrangler.toml` vars to change it).
+- Each connection is held to 20 messages a second. The room accepts at most 5,000 audience properties a second (a Random is about 80, a slider 1) and drops the rest silently.
+- The allowlist keeps the audience to Eddie's tokens. Every value still passes the protocol's checks. The presenter may set anything.
+- One address may hold 30 sockets in a room (`MAX_SOCKETS_PER_IP` in `wrangler.toml` vars).
 - The room's state is written to storage at most once a second, not per message.
 
-`npm run relay:load -- --relay <url> --phones 1100` opens that many phones that all drag for the whole run (4 sets a second each), and reports what a display received, how late, and whether a reset reached every phone. On a MacBook against `wrangler dev`: 1,100 of 1,100 joined in about a second, the display got 10 merged frames a second, p95 16 ms, and a reset reached all 1,100.
+`npm run relay:load -- --relay <url> --phones 1100 [--rate 4] [--props 2]` opens that many phones that send for the whole run, and reports what a display received, how late, and whether a reset reached every phone. Against `wrangler dev` on a MacBook: sliders (4 a second, 2 props) and Random (1 a second, 82 props) from 1,100 phones both held at 10 merged frames a second to the display, p95 under 20 ms, and a reset reached all 1,100.
 
 ## From your token files: the CLI
 

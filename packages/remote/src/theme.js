@@ -1,0 +1,118 @@
+// The audience theme page (#37): Eddie's full theme customizer on a phone,
+// as a quiet controller in a relay room. Pick any of Brad's themes, press
+// Random, tweak anything: the change shows on the presenter's screen, in the
+// tabs the extension has in the room, and nowhere else.
+//
+// Built by tools/build-relay-site.js into site/remote/theme.js (one classic
+// script), next to the Eddie assets the extension build copies in.
+
+import { createRemoteTransport } from '../../client/src/transports.js';
+import { connect } from '../../client/src/connect.js';
+import { PRESET_KEY, presetLayer } from '../../extension/src/preset.js';
+import { remoteSettings, statusMessage } from './remote.js';
+
+/**
+ * Publish every edit for every theme (`*`): the presenter's tabs show
+ * different products in different themes, and each should follow.
+ * @param {{ publish(msg: object): object }} transport
+ */
+export function everyTheme(transport) {
+  return new Proxy(transport, {
+    get(target, key) {
+      if (key === 'publish') return (msg) => target.publish(msg?.op !== 'snapshot' ? { ...msg, scope: '*' } : msg);
+      const value = Reflect.get(target, key);
+
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+async function main() {
+  const $ = (id) => document.getElementById(id);
+  const status = $('status');
+  const say = (text) => {
+    if (status.textContent !== text) status.textContent = text;
+  };
+  const customizer = $('customizer');
+  const sameOrigin = document.querySelector('meta[name="token-sync-remote-relay"]')?.content === 'same-origin';
+  const settings = remoteSettings(location.search, location.protocol, sameOrigin ? location.origin : null);
+  if (!settings.ok) return say(settings.error);
+
+  const response = await fetch('../tokens.json');
+  if (!response.ok) return say("The theme list didn't load. Reload the page to try again.");
+  const themes = await response.json();
+  await customElements.whenDefined('ed-r-theme-customizer');
+
+  let connection = 'connecting';
+  let locked = false;
+  let everConnected = false;
+  let failed = false;
+  const show = () => {
+    say(statusMessage({ room: settings.room, connection, locked, everConnected, failed }));
+    customizer.inert = connection !== 'open' || locked;
+  };
+  show();
+
+  const theme = () => Object.keys(themes).find((name) => document.documentElement.classList.contains(name)) ?? 'bfw';
+  const transport = createRemoteTransport({
+    url: settings.socket,
+    // Only sends: in a room of a thousand phones, nobody needs everyone else's every change.
+    quiet: true,
+    onStatus: ({ state }) => {
+      if (state === 'open') everConnected = true;
+      if (state === 'closed' && !everConnected) failed = true;
+      if (state === 'connecting' && failed && !everConnected) return;
+      connection = state;
+      show();
+    },
+    onRelayError: (message) => console.warn(`token-sync: the room didn't take that: ${message}`),
+  });
+  const session = connect({
+    room: settings.room,
+    transport,
+    role: 'controller',
+    baseline: presetLayer(themes),
+    onChange: ({ locked: now, message }) => {
+      if (now !== locked) {
+        locked = now;
+        show();
+      }
+      if (message.op === 'reset' && everConnected) say('The presenter reset the page. Pick a theme or press Random to start again.');
+    },
+  });
+
+  // The pinned Eddie recipe applies a named theme locally, then publishes
+  // only edited overrides. Send the theme's name too, so the presenter's
+  // tabs switch to it (the extension carries every theme's values).
+  const baseline = () => {
+    customizer.syncPublishDamper?.cancel();
+    customizer.syncPublished = customizer.buildExportData().overrides;
+
+    return customizer.syncPublished;
+  };
+  customizer.shadowRoot.addEventListener('change', (event) => {
+    if (!event.target.matches?.('ed-select-field[label="Theme"]') || connection !== 'open' || locked) return;
+    const selected = event.target.value;
+    queueMicrotask(() => {
+      const props = { [PRESET_KEY]: theme() };
+      const overrides = baseline();
+      if (!Object.hasOwn(themes, selected)) Object.assign(props, overrides);
+      session.set(props, { scope: '*' });
+    });
+  }, true);
+
+  customizer.remoteTransport = everyTheme(transport);
+  customizer.room = settings.room;
+
+  // Open the panel at once: on a phone, the customizer is the whole page.
+  await customElements.whenDefined('ed-button');
+  const trigger = [...customizer.shadowRoot.querySelectorAll('ed-button')].find((button) => String(button.text ?? '').trim() === 'Theme');
+  trigger?.shadowRoot?.querySelector('button')?.click();
+}
+
+if (typeof document !== 'undefined' && document.getElementById('customizer')) {
+  main().catch((error) => {
+    const status = document.getElementById('status');
+    if (status) status.textContent = `Something went wrong: ${error.message}. Reload the page to try again.`;
+  });
+}

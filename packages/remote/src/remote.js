@@ -12,6 +12,13 @@ export const REMOTE_PROPS = Object.freeze([
   '--ed-theme-border-radius-md',
 ]);
 
+/**
+ * What an audience room lets non-presenters set (#37): any Eddie theme token,
+ * any contract knob, and the named theme the extension switches to. Nothing
+ * outside Eddie's tokens, and every value still passes the protocol's checks.
+ */
+export const AUDIENCE_ALLOW = Object.freeze(['--ed-*', 'contract:*', '--token-sync-eddie-theme']);
+
 /** Pick one of each control at random: the remote's "Surprise me". */
 export function surprise({ buttons, backgrounds, maxRadius = 24, random = Math.random }) {
   const pick = (list) => list[Math.floor(random() * list.length)];

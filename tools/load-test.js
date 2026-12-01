@@ -1,6 +1,6 @@
 // Load test for an audience room (#37): N phones and one display.
 //
-//   node tools/load-test.js --relay http://127.0.0.1:8788 --phones 1100 --seconds 20
+//   node tools/load-test.js --relay http://127.0.0.1:8788 --phones 1100 --seconds 20 [--rate 4] [--props 2]
 //
 // Creates a fresh room with the remote's allowlist, joins one display (as the
 // extension does) and one presenter, then N quiet phones. Every phone drags
@@ -8,7 +8,7 @@
 // worse than a real crowd. Reports how many phones got in, what the display
 // received and how late, and whether a reset reached every phone.
 
-import { REMOTE_PROPS } from '../packages/remote/src/remote.js';
+import { AUDIENCE_ALLOW, REMOTE_PROPS } from '../packages/remote/src/remote.js';
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -19,11 +19,12 @@ const relay = arg('relay', 'http://127.0.0.1:8788');
 const phones = Number(arg('phones', 1100));
 const seconds = Number(arg('seconds', 20));
 const perSecond = Number(arg('rate', 4));
+const propsPerSet = Number(arg('props', 2));
 const room = arg('room', `load-${Date.now().toString(36)}`);
 const socketUrl = `${relay.replace(/^http/, 'ws')}/rooms/${room}/socket`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const created = await fetch(`${relay}/rooms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ room, allow: REMOTE_PROPS }) });
+const created = await fetch(`${relay}/rooms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ room, allow: AUDIENCE_ALLOW }) });
 if (created.status !== 201) throw new Error(`could not create room: ${created.status} ${await created.text()}`);
 const { presenterKey } = await created.json();
 
@@ -78,7 +79,10 @@ let sent = 0;
 const loops = joined.map(async (ws, i) => {
   await sleep(Math.random() * 1000);
   while (Date.now() < runUntil) {
-    ws.send(JSON.stringify({ kind: 'msg', msg: { v: 1, room, op: 'set', from: 'controller', props: { [REMOTE_PROPS[0]]: colours[(i + sent) % colours.length], [REMOTE_PROPS[2]]: `${i % 24}px` } } }));
+    // --props 82 is what Random in the theme customizer sends.
+    const props = { [REMOTE_PROPS[0]]: colours[(i + sent) % colours.length], [REMOTE_PROPS[2]]: `${i % 24}px` };
+    for (let k = 2; k < propsPerSet; k += 1) props[`--ed-theme-load-${k}`] = colours[(i + k + sent) % colours.length];
+    ws.send(JSON.stringify({ kind: 'msg', msg: { v: 1, room, op: 'set', scope: '*', from: 'controller', props } }));
     sent += 1;
     await sleep(1000 / perSecond);
   }

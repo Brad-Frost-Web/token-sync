@@ -6,9 +6,12 @@
 //
 //   node tools/build-relay-site.js
 
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildExtension } from '../packages/extension/build.js';
+import { bundle } from './bundle.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'packages/relay/site');
@@ -18,7 +21,15 @@ rmSync(out, { recursive: true, force: true });
 for (const dir of ['client/src', 'protocol/src', 'remote/src']) {
   cpSync(join(root, 'packages', dir), join(out, dir), { recursive: true });
 }
-for (const page of ['index.html', 'presenter.html']) {
+// The theme page needs what the extension popup carries: Eddie's components,
+// the customizer recipe, every theme's tokens, and the theme catalog.
+const extension = buildExtension(mkdtempSync(join(tmpdir(), 'token-sync-ext-')));
+for (const item of ['eddie', 'themes.css', 'tokens.json']) cpSync(join(extension, item), join(out, item), { recursive: true });
+rmSync(extension, { recursive: true, force: true });
+mkdirSync(join(out, 'remote'), { recursive: true });
+writeFileSync(join(out, 'remote/theme.js'), bundle(join(root, 'packages/remote/src/theme.js')));
+
+for (const page of ['index.html', 'presenter.html', 'theme.html']) {
   const html = readFileSync(join(root, 'packages/remote', page), 'utf8');
   if (!html.includes('<meta charset="utf-8" />')) throw new Error(`build-relay-site: ${page} has no charset meta to anchor on`);
   mkdirSync(join(out, 'remote'), { recursive: true });

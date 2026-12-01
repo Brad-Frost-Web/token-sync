@@ -54,3 +54,13 @@ test('a remote served by the relay itself needs no relay= in its link (#37)', as
   const out = remoteSettings('?room=smashing', 'https:', 'https://relay.example');
   assert.equal(out.socket, 'wss://relay.example/rooms/smashing/socket');
 });
+
+test('the theme page publishes every edit for every theme (#37)', async () => {
+  const { everyTheme } = await import('../src/theme.js');
+  const sent = [];
+  const wrapped = everyTheme({ publish: (msg) => (sent.push(msg), msg), other: () => 'kept' });
+  wrapped.publish({ op: 'set', scope: 'bfw', props: {} });
+  wrapped.publish({ op: 'snapshot', scope: 'bfw', props: {} });
+  assert.deepEqual(sent.map((m) => m.scope), ['*', 'bfw']);
+  assert.equal(wrapped.other(), 'kept');
+});
