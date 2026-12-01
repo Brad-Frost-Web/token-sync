@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- eddie-template: ed-p-form — a single-column control surface without the site shell: Eddie's theme customizer held on a phone during a talk (#37) -->
+<!-- eddie-template: ed-p-form — a page banner over a single-column control surface, without the site shell: Eddie's theme customizer held on a phone during a talk (#37, #39) -->
 <html lang="en" class="bfw">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Change Brad's theme</title>
+    <title>change brad's websites!</title>
     <link rel="stylesheet" href="../eddie/tokens/bfw/build/css/tokens.css" />
     <link rel="stylesheet" href="../themes.css" />
     <link rel="stylesheet" href="../eddie/tokens/bfw/css/fonts.css" />
@@ -13,22 +13,26 @@
     <!-- Not deferred: it seeds the customizer's font catalog before the customizer loads, then waits for the page itself. -->
     <script src="theme.js"></script>
     <script type="module" src="../eddie/components/cdn/eddie.js"></script>
+    <script type="module" src="../eddie/recipes/cdn/recipes/common/page-banner/page-banner.js"></script>
     <script type="module" src="../eddie/recipes/cdn/recipes/tools/theme-customizer/theme-customizer.js"></script>
   </head>
   <body>
     <ed-page>
       <ed-main>
+        <ed-r-page-banner>
+          <ed-heading slot="heading" enhance><h1>change brad's websites!</h1></ed-heading>
+          <ed-text-passage><p>Change the theme, update the design token values, or randomize things and the changes will update all of Brad's websites in real-time</p></ed-text-passage>
+        </ed-r-page-banner>
         <ed-layout-container variant="narrow">
           <ed-stack gap="flow">
-            <ed-page-header>
-              <ed-heading slot="heading" enhance><h1>Change the theme</h1></ed-heading>
-              Pick a theme, press Random, or change anything. It shows on the presenter's screen. Everyone shares it, so the last change wins.
-            </ed-page-header>
-            <ed-text-passage><p id="status" role="status">Connecting…</p></ed-text-passage>
+            <ed-text-passage>
+              <p id="live" hidden></p>
+              <p id="status" role="status">Connecting…</p>
+            </ed-text-passage>
             <noscript>
               <ed-text-passage><p>This page needs JavaScript to join the room.</p></ed-text-passage>
             </noscript>
-            <ed-r-theme-customizer id="customizer" behavior="controller" deriveEndpoint=""></ed-r-theme-customizer>
+            <ed-r-theme-customizer id="customizer" position="standalone" behavior="controller" deriveEndpoint=""></ed-r-theme-customizer>
           </ed-stack>
         </ed-layout-container>
       </ed-main>

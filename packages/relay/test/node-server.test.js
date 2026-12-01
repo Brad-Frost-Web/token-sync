@@ -234,3 +234,31 @@ test('the presenter key, and only the key, may change a room’s allowlist (#37)
   assert.equal((await put({ presenterKey, allow: ['--ed-*'] })).status, 200);
   assert.equal((await put({ presenterKey, allow: ['bad'] })).status, 400);
 });
+
+test('the room tells everyone how many audience phones are in it (#39)', localOnly, async (t) => {
+  const { createRelayServer } = await import('../node/server.js');
+  const relay = createRelayServer({ presenceMs: 20 });
+  await new Promise((resolve) => relay.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => relay.close());
+  const base = `ws://127.0.0.1:${relay.server.address().port}`;
+  const { room } = relay.createRoom().body;
+  const join = (hello) => new Promise((resolve) => {
+    const ws = new WebSocket(`${base}/rooms/${room}/socket`);
+    const counts = [];
+    ws.addEventListener('open', () => ws.send(JSON.stringify(hello)));
+    ws.addEventListener('message', (e) => {
+      const f = JSON.parse(e.data);
+      if (f.kind === 'welcome') resolve({ ws, counts });
+      if (f.kind === 'presence') counts.push(f.count);
+    });
+  });
+  const display = await join({ kind: 'hello' });
+  const phones = await Promise.all([join({ kind: 'hello', quiet: true }), join({ kind: 'hello', quiet: true })]);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(display.counts.at(-1), 2);
+  assert.equal(phones[0].counts.at(-1), 2);
+  phones[1].ws.close();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(display.counts.at(-1), 1);
+  for (const { ws } of [display, phones[0]]) ws.close();
+});
