@@ -12,6 +12,7 @@ import { createNotifier, lazyEddieAdapter } from '../../script/src/eddie.js';
 import { createEddieAdapter } from '../../adapter-eddie/src/adapter.js';
 import { PRESET_KEY, presetLayer } from './preset.js';
 import { createEnvironment, splitEnvironment } from './environment.js';
+import { AUDIENCE_FONTS, preloadFonts, themeFamilies } from './font-preload.js';
 import { PORT_NAME } from './constants.js';
 
 const HEARTBEAT_MS = 20000;
@@ -33,7 +34,9 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
   const readComputed = (name) => globalThis.getComputedStyle?.(document.documentElement)?.getPropertyValue(name) ?? '';
   // Google Fonts for a font-family token this page doesn't have (spec §10 Q3),
   // only what was applied, gone when the tab leaves the room.
-  const fonts = createFontLoader({ document });
+  // No cap here: this runs only on the presenter's own tabs, and a room can
+  // pass through dozens of families in a talk (the drop-in keeps its cap).
+  const fonts = createFontLoader({ document, max: Infinity });
   const eddie = lazyEddieAdapter({ readComputed });
   let presetId;
   let presetAdapter;
@@ -149,6 +152,13 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
         onError: ({ errors }) => console.warn(`token-sync: dropped a message — ${errors.join('; ')}`),
       });
       stopComparing = holdToCompare(applier, { target: window });
+      // Every font the audience can pick, ready before they pick it.
+      // A preload that fails must never stop the room from applying.
+      try {
+        preloadFonts({ document, fonts, families: [...themeFamilies(presets), ...AUDIENCE_FONTS.map((font) => font.family)] });
+      } catch (error) {
+        console.warn(`token-sync: couldn't preload fonts — ${error.message}`);
+      }
       document.documentElement.dataset.tokenSync = frame.room;
     } else if (frame?.kind === 'msg') {
       for (const fn of listeners) fn(frame.msg);

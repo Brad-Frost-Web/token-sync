@@ -10,6 +10,26 @@ import { createRemoteTransport } from '../../client/src/transports.js';
 import { connect } from '../../client/src/connect.js';
 import { PRESET_KEY, presetLayer } from '../../extension/src/preset.js';
 import { environmentProps } from '../../extension/src/environment.js';
+import { AUDIENCE_FONTS } from '../../extension/src/font-preload.js';
+
+/** The customizer's font catalog, in its own cache's shape (#37). */
+export const CATALOG_KEY = 'ed-r-theme-customizer:catalog:v1';
+
+/**
+ * Pin Random to the fonts the presenter's tabs preload: the customizer reads
+ * its catalog from this cache before fetching Google's whole list, so seeding
+ * it keeps every pick to a family that's already on the big screen.
+ */
+export function seedCatalog(storage = globalThis.localStorage) {
+  try {
+    storage.setItem(CATALOG_KEY, JSON.stringify({ fetchedAt: Date.now(), fonts: AUDIENCE_FONTS }));
+  } catch {
+    // Private mode or full storage: Random falls back to Google's list.
+  }
+}
+
+// Before the customizer loads: this script runs first (see theme.html).
+if (typeof document !== 'undefined') seedCatalog();
 import { remoteSettings, statusMessage } from './remote.js';
 
 /**
@@ -131,9 +151,15 @@ async function main() {
   trigger?.shadowRoot?.querySelector('button')?.click();
 }
 
-if (typeof document !== 'undefined' && document.getElementById('customizer')) {
+function start() {
+  if (!document.getElementById('customizer')) return;
   main().catch((error) => {
     const status = document.getElementById('status');
     if (status) status.textContent = `Something went wrong: ${error.message}. Reload the page to try again.`;
   });
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
 }
