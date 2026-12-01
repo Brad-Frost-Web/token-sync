@@ -21,14 +21,12 @@
       <ed-main>
         <ed-r-page-banner>
           <ed-heading slot="heading" enhance><h1>change brad's websites!</h1></ed-heading>
+          <ed-tag slot="titleAfter" id="live" variant="success" appearance="solid" hidden></ed-tag>
           <ed-text-passage><p>Change the theme, update the design token values, or randomize things and the changes will update all of Brad's websites in real-time</p></ed-text-passage>
         </ed-r-page-banner>
-        <ed-layout-container variant="narrow">
+        <ed-layout-container>
           <ed-stack gap="flow">
-            <ed-text-passage>
-              <p id="live" hidden></p>
-              <p id="status" role="status">Connecting…</p>
-            </ed-text-passage>
+            <ed-text-passage><p id="status" role="status">Connecting…</p></ed-text-passage>
             <noscript>
               <ed-text-passage><p>This page needs JavaScript to join the room.</p></ed-text-passage>
             </noscript>

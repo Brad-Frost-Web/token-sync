@@ -48,10 +48,20 @@ export function everyTheme(transport) {
   });
 }
 
-/** "1,086 people are live right now", for the count the relay sends. */
+/** "1,086 live", for the tag beside the title (#39). */
 export function liveMessage(count) {
-  return count === 1 ? '1 person is live right now.' : `${new Intl.NumberFormat('en-US').format(count)} people are live right now.`;
+  return `${new Intl.NumberFormat('en-US').format(count)} live`;
 }
+
+/**
+ * Two fixes the pinned customizer has no switch for yet, filed upstream on
+ * Eddie: hide its room card (this page says nothing about rooms unless
+ * something's wrong) and give each color's label room for one line.
+ */
+export const CUSTOMIZER_CSS = `
+.ed-r-theme-customizer__room { display: none; }
+.ed-r-theme-customizer__color-grid { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+`;
 
 async function main() {
   const $ = (id) => document.getElementById(id);
@@ -68,13 +78,23 @@ async function main() {
   if (!response.ok) return say("The theme list didn't load. Reload the page to try again.");
   const themes = await response.json();
   await customElements.whenDefined('ed-r-theme-customizer');
+  await customizer.updateComplete;
+  if (customizer.shadowRoot && 'adoptedStyleSheets' in customizer.shadowRoot) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CUSTOMIZER_CSS);
+    customizer.shadowRoot.adoptedStyleSheets = [...customizer.shadowRoot.adoptedStyleSheets, sheet];
+  }
 
   let connection = 'connecting';
   let locked = false;
   let everConnected = false;
   let failed = false;
   const show = () => {
-    say(statusMessage({ room: settings.room, connection, locked, everConnected, failed }));
+    // Quiet when all is well: the status line only speaks up when the
+    // controls can't reach the screen (joining, reconnecting, paused).
+    const fine = connection === 'open' && !locked;
+    say(fine ? '' : statusMessage({ room: settings.room, connection, locked, everConnected, failed }));
+    status.hidden = fine;
     customizer.inert = connection !== 'open' || locked;
   };
   show();
@@ -85,7 +105,7 @@ async function main() {
   // talk over everything else a screen reader says.
   const live = $('live');
   const showLive = (count) => {
-    live.textContent = liveMessage(count);
+    live.text = liveMessage(count);
     live.hidden = false;
   };
   const transport = createRemoteTransport({
