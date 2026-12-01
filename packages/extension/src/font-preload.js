@@ -28,6 +28,8 @@ export function themeFamilies(presets) {
  */
 export function preloadFonts({ document, fonts, families }) {
   for (const family of families) fonts.ensure(`"${family}"`);
+  // Faces the page now has from the extension's own @font-face rules: fetch them too.
+  for (const family of families) document?.fonts?.load?.(`1em "${family}"`)?.catch?.(() => {});
   if (typeof document?.querySelectorAll !== 'function') return;
   for (const link of document.querySelectorAll('link[data-token-sync-font]')) {
     if (link.dataset.tokenSyncPreloaded) continue;
@@ -38,4 +40,21 @@ export function preloadFonts({ document, fonts, families }) {
       document.fonts?.load?.(`bold 1em "${family}"`).catch(() => {});
     }, { once: true });
   }
+}
+
+/**
+ * Put every theme's @font-face rules on the page, pointing at the font files
+ * the extension carries (web_accessible_resources). Returns the <style>, or
+ * null where there's nothing to add or no extension URL to point at.
+ * @param {{ document: Document, chrome: { runtime?: { getURL?(path: string): string } }, css: string }} options
+ */
+export function injectThemeFonts({ document, chrome, css }) {
+  const base = chrome?.runtime?.getURL?.('eddie/tokens/core/fonts/');
+  if (!css || !base || typeof document?.createElement !== 'function' || !document.head) return null;
+  const style = document.createElement('style');
+  style.dataset.tokenSyncThemeFonts = '';
+  style.textContent = css.replaceAll('eddie/tokens/core/fonts/', base);
+  document.head.append(style);
+
+  return style;
 }

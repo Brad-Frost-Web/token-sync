@@ -12,13 +12,13 @@ import { createNotifier, lazyEddieAdapter } from '../../script/src/eddie.js';
 import { createEddieAdapter } from '../../adapter-eddie/src/adapter.js';
 import { PRESET_KEY, presetLayer } from './preset.js';
 import { createEnvironment, splitEnvironment } from './environment.js';
-import { AUDIENCE_FONTS, preloadFonts, themeFamilies } from './font-preload.js';
+import { AUDIENCE_FONTS, injectThemeFonts, preloadFonts, themeFamilies } from './font-preload.js';
 import { PORT_NAME } from './constants.js';
 
 const HEARTBEAT_MS = 20000;
 const RECONNECT_ATTEMPTS = 5;
 
-export function startContent({ chrome = globalThis.chrome, document = globalThis.document, window = globalThis.window, timers = globalThis, presets = {} } = {}) {
+export function startContent({ chrome = globalThis.chrome, document = globalThis.document, window = globalThis.window, timers = globalThis, presets = {}, themeFonts = '' } = {}) {
   if (globalThis.tokenSyncExtension) return globalThis.tokenSyncExtension;
   const listeners = new Set();
   let session = null;
@@ -43,6 +43,7 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
   // Direction, density and pseudo-localized text from the audience page's
   // environment controls (#37).
   const environment = createEnvironment({ document });
+  let themeFontStyle = null;
   function resolveTheme(props) {
     const { [PRESET_KEY]: theme, ...overrides } = props;
     if (!Object.hasOwn(presets, theme)) {
@@ -104,6 +105,8 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
     session = null;
     fonts.remove();
     environment.restore();
+    themeFontStyle?.remove();
+    themeFontStyle = null;
     delete document.documentElement.dataset.tokenSync;
     globalThis.tokenSyncExtension = null;
   }
@@ -152,6 +155,9 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
         onError: ({ errors }) => console.warn(`token-sync: dropped a message — ${errors.join('; ')}`),
       });
       stopComparing = holdToCompare(applier, { target: window });
+      // Every theme's own faces (Madness Gothic, Anton SC, …), served from the
+      // extension itself, so a theme's display font isn't a Google lookup.
+      themeFontStyle = injectThemeFonts({ document, chrome, css: themeFonts });
       // Every font the audience can pick, ready before they pick it.
       // A preload that fails must never stop the room from applying.
       try {

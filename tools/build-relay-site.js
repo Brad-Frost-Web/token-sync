@@ -24,7 +24,7 @@ for (const dir of ['client/src', 'protocol/src', 'remote/src']) {
 // The theme page needs what the extension popup carries: Eddie's components,
 // the customizer recipe, every theme's tokens, and the theme catalog.
 const extension = buildExtension(mkdtempSync(join(tmpdir(), 'token-sync-ext-')));
-for (const item of ['eddie', 'themes.css', 'tokens.json']) cpSync(join(extension, item), join(out, item), { recursive: true });
+for (const item of ['eddie', 'themes.css', 'tokens.json', 'theme-fonts.css']) cpSync(join(extension, item), join(out, item), { recursive: true });
 rmSync(extension, { recursive: true, force: true });
 mkdirSync(join(out, 'remote'), { recursive: true });
 writeFileSync(join(out, 'remote/theme.js'), bundle(join(root, 'packages/remote/src/theme.js')));

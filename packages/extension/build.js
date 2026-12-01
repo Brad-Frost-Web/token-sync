@@ -38,17 +38,25 @@ export function buildExtension(out = join(REPO_ROOT, 'dist/extension')) {
   const themes = {};
   const presets = {};
   const sheets = [];
+  // Every theme's self-hosted faces (Madness Gothic, Anton SC, …), with URLs
+  // relative to the extension root (#37). Remote @imports (a Typekit kit) are
+  // left out: they only serve their own sites.
+  const faces = [];
   for (const theme of readdirSync(tokens).sort()) {
     const file = join(tokens, theme, 'build/css', theme + '.css');
     if (!existsSync(file)) continue;
     const css = readFileSync(file, 'utf8');
     sheets.push(css);
+    const fontsCss = join(tokens, theme, 'css', 'fonts.css');
+    if (existsSync(fontsCss)) faces.push(readFileSync(fontsCss, 'utf8').replace(/^@import[^;]*;\s*$/gm, '').replaceAll('../../core/fonts/', 'eddie/tokens/core/fonts/'));
     presets[theme] = Object.fromEntries(Object.entries(tokensFrom(css)).filter(([name]) => name.startsWith('--ed-')));
     themes[theme] = Object.keys(presets[theme]).sort();
   }
   // Inject a self-contained applier: only the preset ID crosses the relay.
   const content = bundle(join(HERE, 'src/content.js'));
-  writeFileSync(join(out, 'content.js'), `(() => { const api = ${content}api.startContent({ presets: ${JSON.stringify(presets)} }); })();`);
+  const themeFonts = faces.join('\n');
+  writeFileSync(join(out, 'content.js'), `(() => { const api = ${content}api.startContent({ presets: ${JSON.stringify(presets)}, themeFonts: ${JSON.stringify(themeFonts)} }); })();`);
+  writeFileSync(join(out, 'theme-fonts.css'), themeFonts);
   writeFileSync(join(out, 'themes.css'), sheets.join('\n'));
   writeFileSync(join(out, 'tokens.json'), JSON.stringify(themes));
 
