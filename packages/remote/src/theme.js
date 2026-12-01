@@ -48,6 +48,11 @@ export function everyTheme(transport) {
   });
 }
 
+/** "1,086 people are live right now", for the count the relay sends. */
+export function liveMessage(count) {
+  return count === 1 ? '1 person is live right now.' : `${new Intl.NumberFormat('en-US').format(count)} people are live right now.`;
+}
+
 async function main() {
   const $ = (id) => document.getElementById(id);
   const status = $('status');
@@ -75,10 +80,19 @@ async function main() {
   show();
 
   const theme = () => Object.keys(themes).find((name) => document.documentElement.classList.contains(name)) ?? 'bfw';
+  // How many people are here, from the relay's count of audience phones (#39).
+  // Not a live region: a count that changes every couple of seconds would
+  // talk over everything else a screen reader says.
+  const live = $('live');
+  const showLive = (count) => {
+    live.textContent = liveMessage(count);
+    live.hidden = false;
+  };
   const transport = createRemoteTransport({
     url: settings.socket,
     // Only sends: in a room of a thousand phones, nobody needs everyone else's every change.
     quiet: true,
+    onPresence: showLive,
     onStatus: ({ state }) => {
       if (state === 'open') everConnected = true;
       if (state === 'closed' && !everConnected) failed = true;
@@ -145,10 +159,6 @@ async function main() {
     };
   }
 
-  // Open the panel at once: on a phone, the customizer is the whole page.
-  await customElements.whenDefined('ed-button');
-  const trigger = [...customizer.shadowRoot.querySelectorAll('ed-button')].find((button) => String(button.text ?? '').trim() === 'Theme');
-  trigger?.shadowRoot?.querySelector('button')?.click();
 }
 
 function start() {

@@ -28,7 +28,7 @@ export const FLUSH_MS = 100;
  *   are anonymous and keys are only ever returned to whoever created the room).
  *   `flushMs`: 0 sends each set as it lands; above 0, rooms batch (see room.js).
  */
-export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBytes = 4096, allowOrigin = '*', flushMs = FLUSH_MS, maxRoomPropsPerSecond = 5000 } = {}) {
+export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBytes = 4096, allowOrigin = '*', flushMs = FLUSH_MS, maxRoomPropsPerSecond = 5000, presenceMs = 2000 } = {}) {
   /** @type {Map<string, { core: ReturnType<typeof createRelayRoom>, sockets: Set<{ send(t: string): void, client: object }>, idle?: NodeJS.Timeout }>} */
   const rooms = new Map();
   const cors = { 'access-control-allow-origin': allowOrigin, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
@@ -41,6 +41,18 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
       if (to === 'sender') sender?.send(out);
       else for (const other of entry.sockets) if (other.client.ready && (to === 'all' || !other.client.quiet)) other.send(out);
     }
+  }
+
+  /** Tell the room how many audience phones (quiet sockets) are in it, at most every presenceMs (#39). */
+  function schedulePresence(entry) {
+    if (entry.presence) return;
+    entry.presence = setTimeout(() => {
+      entry.presence = null;
+      let count = 0;
+      for (const member of entry.sockets) if (member.client.ready && member.client.quiet) count += 1;
+      const text = JSON.stringify({ kind: 'presence', count });
+      for (const member of entry.sockets) if (member.client.ready) member.send(text);
+    }, presenceMs).unref();
   }
 
   function createRoom(requested, allowList) {
@@ -143,10 +155,13 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
     const client = entry.core.connect();
     const peer = acceptWebSocket(req, socket, head, {
       onMessage(text) {
+        const wasReady = client.ready;
         deliver(entry, entry.core.receive(client, text), peer);
+        if (!wasReady && client.ready) schedulePresence(entry);
       },
       onClose() {
         entry.sockets.delete(member);
+        schedulePresence(entry);
         if (entry.sockets.size === 0) entry.idle = setTimeout(() => drop(match[1]), idleMs).unref();
       },
     });

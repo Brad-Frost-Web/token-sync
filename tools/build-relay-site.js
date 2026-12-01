@@ -8,6 +8,7 @@
 
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildExtension } from '../packages/extension/build.js';
@@ -26,6 +27,15 @@ for (const dir of ['client/src', 'protocol/src', 'remote/src']) {
 const extension = buildExtension(mkdtempSync(join(tmpdir(), 'token-sync-ext-')));
 for (const item of ['eddie', 'themes.css', 'tokens.json', 'theme-fonts.css']) cpSync(join(extension, item), join(out, item), { recursive: true });
 rmSync(extension, { recursive: true, force: true });
+// The audience page runs a newer Eddie than the extension (#39): the
+// customizer's standalone position and the page banner arrived in 0.82.
+const remoteRequire = createRequire(join(root, 'packages/remote/package.json'));
+for (const name of ['eddie-web-components', 'eddie-recipes']) {
+  const pkg = dirname(remoteRequire.resolve(`@brad-frost-web/${name}/package.json`));
+  const target = join(out, 'eddie', name === 'eddie-recipes' ? 'recipes' : 'components', 'cdn');
+  rmSync(target, { recursive: true, force: true });
+  cpSync(join(pkg, 'cdn'), target, { recursive: true });
+}
 mkdirSync(join(out, 'remote'), { recursive: true });
 writeFileSync(join(out, 'remote/theme.js'), bundle(join(root, 'packages/remote/src/theme.js')));
 

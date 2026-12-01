@@ -199,12 +199,13 @@ export function createBroadcastTransport({ room, clock = createClock(), getSnaps
  *   onRelayError?: (message: string) => void,
  *   maxQueue?: number,
  *   quiet?: boolean,
+ *   onPresence?: (count: number) => void,
  * }} options `url` is the room's socket, e.g. wss://relay.example/rooms/detach/socket
  *   `quiet`: this connection only sends (a phone remote in a big room). The
  *   relay gives it the room at hello, and resets and locks, but not every
  *   other sender's changes.
  */
-export function createRemoteTransport({ url, presenterKey, quiet = false, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onRelayError = () => {}, maxQueue = 100 }) {
+export function createRemoteTransport({ url, presenterKey, quiet = false, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onRelayError = () => {}, onPresence = () => {}, maxQueue = 100 }) {
   if (typeof WebSocketImpl !== 'function') throw new Error('token-sync: WebSocket is not available here');
   const listeners = new Set();
   let queue = [];
@@ -246,6 +247,9 @@ export function createRemoteTransport({ url, presenterKey, quiet = false, WebSoc
         for (const msg of pending) socket.send(JSON.stringify({ kind: 'msg', msg }));
       } else if (frame?.kind === 'msg') {
         for (const fn of listeners) fn(frame.msg);
+      } else if (frame?.kind === 'presence') {
+        // How many audience phones the relay counts in the room (#39).
+        if (Number.isInteger(frame.count) && frame.count >= 0) onPresence(frame.count);
       } else if (frame?.kind === 'error') {
         onRelayError(String(frame.error));
       }

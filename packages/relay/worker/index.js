@@ -33,6 +33,8 @@ const FLUSH_MS = 100;
 const PERSIST_MS = 1000;
 /** Sockets one address may hold in one room. Generous: a team can watch from one office. */
 const MAX_SOCKETS_PER_IP = 30;
+/** How often, at most, a room tells everyone how many audience phones are in it (#39). */
+const PRESENCE_MS = 2000;
 /** Properties non-presenters may set in a room each second, across everyone. */
 const MAX_ROOM_PROPS_PER_SECOND = 5000;
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
@@ -140,6 +142,7 @@ export class TokenSyncRoom {
      */
     this.clients = new Map();
     this.flushTimer = null;
+    this.presenceTimer = null;
     this.persistedAt = 0;
     this.dirty = false;
   }
@@ -246,6 +249,26 @@ export class TokenSyncRoom {
     if (!this.flushTimer) this.flushTimer = setTimeout(() => this.tick(), FLUSH_MS);
   }
 
+  /**
+   * Tell every ready socket how many audience phones (quiet sockets) are in
+   * the room. Batched: joins and leaves within PRESENCE_MS share one count.
+   */
+  schedulePresence() {
+    if (this.presenceTimer) return;
+    this.presenceTimer = setTimeout(() => {
+      this.presenceTimer = null;
+      if (!this.core) return;
+      const sockets = this.ctx.getWebSockets();
+      let count = 0;
+      for (const ws of sockets) {
+        const c = this.client(ws);
+        if (c.ready && c.quiet) count += 1;
+      }
+      const text = JSON.stringify({ kind: 'presence', count });
+      for (const ws of sockets) if (this.client(ws).ready) send(ws, text);
+    }, PRESENCE_MS);
+  }
+
   /** @param {WebSocket} ws @param {string | ArrayBuffer} message */
   async webSocketMessage(ws, message) {
     const core = await this.load();
@@ -253,7 +276,10 @@ export class TokenSyncRoom {
     const client = this.client(ws);
     const wasReady = client.ready;
     const outbound = core.receive(client, typeof message === 'string' ? message : '');
-    if (!wasReady && client.ready) ws.serializeAttachment({ ready: true, presenter: client.presenter, quiet: client.quiet });
+    if (!wasReady && client.ready) {
+      ws.serializeAttachment({ ready: true, presenter: client.presenter, quiet: client.quiet });
+      this.schedulePresence();
+    }
     this.deliver(outbound, ws);
     if (core.pending || this.dirty) this.schedule();
   }
@@ -261,6 +287,7 @@ export class TokenSyncRoom {
   /** @param {WebSocket} ws @param {number} code @param {string} reason */
   async webSocketClose(ws, code, reason) {
     this.clients.delete(ws);
+    if (this.core) this.schedulePresence();
     // 1005 ("no status") and 1006 ("abnormal") describe what happened; they
     // may not be sent back. Answer those with a normal close.
     try {
