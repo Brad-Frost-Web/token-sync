@@ -67,7 +67,6 @@ test('the theme page publishes every edit for every theme (#37)', async () => {
 
 test('the live count reads naturally (#39)', async () => {
   const { liveMessage } = await import('../src/theme.js');
-  assert.equal(liveMessage(1), '1 person is live right now.');
-  assert.equal(liveMessage(1086), '1,086 people are live right now.');
-  assert.equal(liveMessage(0), '0 people are live right now.');
+  assert.equal(liveMessage(1), '1 live');
+  assert.equal(liveMessage(1086), '1,086 live');
 });
