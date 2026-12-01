@@ -11,6 +11,7 @@ import { connect, createApplier, createFontLoader, createWipe, holdToCompare } f
 import { createNotifier, lazyEddieAdapter } from '../../script/src/eddie.js';
 import { createEddieAdapter } from '../../adapter-eddie/src/adapter.js';
 import { PRESET_KEY, presetLayer } from './preset.js';
+import { createEnvironment, splitEnvironment } from './environment.js';
 import { PORT_NAME } from './constants.js';
 
 const HEARTBEAT_MS = 20000;
@@ -36,37 +37,56 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
   const eddie = lazyEddieAdapter({ readComputed });
   let presetId;
   let presetAdapter;
+  // Direction, density and pseudo-localized text from the audience page's
+  // environment controls (#37).
+  const environment = createEnvironment({ document });
+  function resolveTheme(props) {
+    const { [PRESET_KEY]: theme, ...overrides } = props;
+    if (!Object.hasOwn(presets, theme)) {
+      presetId = undefined;
+      return eddie.resolve(overrides);
+    }
+    if (!presetId) eddie.resolve({});
+    const preset = presets[theme];
+    if (presetId !== theme) {
+      presetId = theme;
+      // Contract colors and type scale reference primitives in the preset.
+      // Subsequent knob edits are solved against the selected theme.
+      presetAdapter = createEddieAdapter({ readComputed(name) {
+        let value = preset[name];
+        const seen = new Set();
+        while (value && !seen.has(value)) {
+          seen.add(value);
+          const alias = /^var\((--[\w-]+)\)$/.exec(value);
+          if (!alias) return value;
+          value = preset[alias[1]];
+        }
+        return '';
+      } });
+    }
+    const result = presetAdapter.resolve(overrides);
+    return { ...result, props: { ...preset, ...result.props } };
+  }
   const applier = createApplier({
     root: document.documentElement,
     onApply: ({ changed }) => {
       for (const name of changed) if (/font-family/.test(name)) fonts.ensure(readComputed(name));
     },
-    resolve(props) {
-      const { [PRESET_KEY]: theme, ...overrides } = props;
-      if (!Object.hasOwn(presets, theme)) {
-        presetId = undefined;
-        return eddie.resolve(overrides);
-      }
-      if (!presetId) eddie.resolve({});
-      const preset = presets[theme];
-      if (presetId !== theme) {
-        presetId = theme;
-        // Contract colors and type scale reference primitives in the preset.
-        // Subsequent knob edits are solved against the selected theme.
-        presetAdapter = createEddieAdapter({ readComputed(name) {
-          let value = preset[name];
-          const seen = new Set();
-          while (value && !seen.has(value)) {
-            seen.add(value);
-            const alias = /^var\((--[\w-]+)\)$/.exec(value);
-            if (!alias) return value;
-            value = preset[alias[1]];
-          }
-          return '';
-        } });
-      }
-      const result = presetAdapter.resolve(overrides);
-      return { ...result, props: { ...preset, ...result.props } };
+    resolve(all) {
+      const { selection, rest } = splitEnvironment(all);
+      const result = resolveTheme(rest);
+      // Density scales the spacing roles as this theme defines them.
+      const readToken = (name) => {
+        let value = result.props[name] ?? readComputed(name);
+        const seen = new Set();
+        for (let alias; value && (alias = /^var\((--[\w-]+)\)$/.exec(value.trim())) && !seen.has(alias[1]); ) {
+          seen.add(alias[1]);
+          value = result.props[alias[1]] ?? readComputed(alias[1]);
+        }
+        return value ?? '';
+      };
+      const density = environment.apply(selection, readToken);
+      return Object.keys(density).length ? { ...result, props: { ...result.props, ...density } } : result;
     },
     onResolved: createNotifier(document),
     transition: (update, { cause }) => (cause === 'hold' ? wipe(update) : update()),
@@ -80,6 +100,7 @@ export function startContent({ chrome = globalThis.chrome, document = globalThis
     session?.close();
     session = null;
     fonts.remove();
+    environment.restore();
     delete document.documentElement.dataset.tokenSync;
     globalThis.tokenSyncExtension = null;
   }

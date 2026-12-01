@@ -9,6 +9,7 @@
 import { createRemoteTransport } from '../../client/src/transports.js';
 import { connect } from '../../client/src/connect.js';
 import { PRESET_KEY, presetLayer } from '../../extension/src/preset.js';
+import { environmentProps } from '../../extension/src/environment.js';
 import { remoteSettings, statusMessage } from './remote.js';
 
 /**
@@ -103,6 +104,26 @@ async function main() {
 
   customizer.remoteTransport = everyTheme(transport);
   customizer.room = settings.room;
+
+  // The customizer previews its environment (direction, density, content) on
+  // this page only. Publish it too, so the presenter's tabs follow (#37).
+  let sentEnvironment = '';
+  const publishEnvironment = () => {
+    const props = environmentProps(customizer.environment);
+    const key = JSON.stringify(props);
+    if (key === sentEnvironment || connection !== 'open' || locked) return;
+    sentEnvironment = key;
+    session.set(props, { scope: '*' });
+  };
+  for (const method of ['applyEnvironment', 'resetEnvironment']) {
+    const original = customizer[method]?.bind(customizer);
+    if (!original) continue;
+    customizer[method] = (...args) => {
+      const out = original(...args);
+      publishEnvironment();
+      return out;
+    };
+  }
 
   // Open the panel at once: on a phone, the customizer is the whole page.
   await customElements.whenDefined('ed-button');

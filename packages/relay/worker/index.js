@@ -24,6 +24,7 @@
 
 import { isRoom } from '../../protocol/src/index.js';
 import { checkAllow, createRelayRoom, generatePresenterKey, generateRoomCode } from '../src/room.js';
+import { AUDIENCE_ALLOW, REMOTE_PROPS } from '../../remote/src/remote.js';
 
 const IDLE_MS = 24 * 60 * 60 * 1000;
 /** How often a room hands out held sets: faster than a page shows them (3 a second). */
@@ -100,6 +101,20 @@ export default {
   },
 };
 
+/**
+ * A room opened from the first presenter console (#37) allows only the three
+ * slider tokens, or the customizer list without the environment axes; the
+ * customizer page needs more. Those exact lists are read as today's audience
+ * list, so a room made before the upgrade works without its key.
+ */
+function upgradeAllow(allow) {
+  if (!Array.isArray(allow)) return allow ?? null;
+  const same = (a, b) => a.length === b.length && a.every((name) => b.includes(name));
+  const older = [[...REMOTE_PROPS], AUDIENCE_ALLOW.filter((name) => name !== '--token-sync-eddie-env-*')];
+
+  return older.some((list) => same(allow, list)) ? [...AUDIENCE_ALLOW] : allow;
+}
+
 /** A socket that's already closing can throw on send; one bad peer must not stop the broadcast. */
 function send(ws, text) {
   try {
@@ -139,7 +154,7 @@ export class TokenSyncRoom {
       this.ctx.storage.get('allow'),
     ]);
     if (!room || !presenterKey) return null;
-    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [], allow: allow ?? null, batch: true, maxRoomPropsPerSecond: MAX_ROOM_PROPS_PER_SECOND });
+    this.core = createRelayRoom({ room, presenterKey, restore: restore ?? [], allow: upgradeAllow(allow), batch: true, maxRoomPropsPerSecond: MAX_ROOM_PROPS_PER_SECOND });
 
     return this.core;
   }
