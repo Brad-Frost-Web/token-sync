@@ -1,58 +1,82 @@
 <!doctype html>
-<!-- eddie-template: ed-p-form — a compact settings form in an extension popup, without the site shell -->
+<!-- eddie-template: ed-p-form — compact editing surface shared by the toolbar popup and detached editor -->
 <html lang="en" class="bfw">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Token Sync</title>
     <link rel="stylesheet" href="eddie/tokens/bfw/build/css/tokens.css" />
-    <link rel="stylesheet" href="eddie/tokens/bfw/build/css/bfw.css" />
+    <link rel="stylesheet" href="themes.css" />
     <link rel="stylesheet" href="eddie/tokens/bfw/css/fonts.css" />
+    <link rel="stylesheet" href="theme-fonts.css" />
     <link rel="stylesheet" href="eddie/tokens/core/css/base.css" />
+    <link rel="stylesheet" href="panel.css" />
     <script type="module" src="eddie/components/cdn/eddie.js"></script>
+    <script type="module" src="eddie/recipes/cdn/recipes/tools/theme-customizer/theme-customizer.js"></script>
     <script src="popup.js" defer></script>
   </head>
   <body>
-    <ed-page>
-      <ed-main>
-        <ed-layout-container variant="narrow">
-          <ed-stack gap="section">
-            <ed-page-header>
-              <ed-heading slot="heading" enhance><h1>Token Sync</h1></ed-heading>
-              Preview a room's tokens on as many tabs as you like. Every tab in the room updates at the same time, on sites you allow.
-            </ed-page-header>
-
-            <ed-section align="left">
-              <ed-heading slot="header" tagName="h2">This tab</ed-heading>
-              <ed-text-passage slot="header"><p id="status" role="status">Checking this tab…</p></ed-text-passage>
-              <form id="form">
-              <ed-stack gap="field">
-                <ed-text-field id="room" label="Room code" name="room" fieldNote="The code the presenter shared, like detach or a2b3c4."></ed-text-field>
-                <ed-text-field id="relay" label="Relay" name="relay" type="url" value="http://127.0.0.1:8787" fieldNote="Where the room lives. npm run relay starts one on this machine."></ed-text-field>
-                <ed-cluster gap="inline">
-                  <ed-button id="sync" type="submit" variant="primary" text="Preview this tab in the room"></ed-button>
-                  <ed-button id="stop" text="Stop this tab" disabled></ed-button>
-                  <ed-button id="stop-all" text="Stop every tab" disabled></ed-button>
-                </ed-cluster>
-              </ed-stack>
-              </form>
-            </ed-section>
-
-            <ed-section align="left">
-              <ed-heading slot="header" tagName="h2">Change the tokens</ed-heading>
-              <ed-text-passage slot="header"><p>Open Eddie's theme customizer, with every token, as a source for this room.</p></ed-text-passage>
+    <header>
+      <ed-cluster justify="between" align="center">
+        <ed-cluster gap="inline" align="center">
+          <ed-heading enhance><h1>Token Sync</h1></ed-heading>
+          <span id="connection" role="img" aria-label="Disconnected" title="Disconnected"></span>
+        </ed-cluster>
+        <ed-button id="settings-button" size="sm" text="Settings"></ed-button>
+      </ed-cluster>
+    </header>
+    <main>
+      <section id="editor" aria-label="Token editor">
+        <ed-stack gap="flow">
+          <p id="offline" hidden>Connect a room in Settings to edit live.</p>
+          <ed-text-field id="filter" label="Find a token" type="search"></ed-text-field>
+          <ed-select-field id="token" label="Token"></ed-select-field>
+          <div id="swatch-row" hidden>
+            <ed-color-picker id="swatch" label="Color" allowCustom></ed-color-picker>
+          </div>
+          <details id="manual"><summary>Enter a CSS value</summary>
+          <form id="token-form">
+            <ed-stack gap="inline">
+              <ed-text-field id="value" label="CSS value"></ed-text-field>
+              <ed-button id="apply" variant="primary" type="submit" text="Apply token" disabled></ed-button>
+            </ed-stack>
+          </form>
+          </details>
+          <ed-r-theme-customizer id="customizer" behavior="controller" deriveEndpoint=""></ed-r-theme-customizer>
+          <p id="token-status" role="status"></p>
+        </ed-stack>
+      </section>
+      <section id="settings" hidden aria-label="Settings">
+        <ed-stack gap="flow">
+          <p id="status" role="status">Checking the room…</p>
+          <form id="form">
+            <ed-stack gap="flow">
+              <ed-text-field id="room" label="Room code"></ed-text-field>
+              <ed-text-field id="relay" label="Relay" type="url" value="http://127.0.0.1:8787"></ed-text-field>
               <ed-cluster gap="inline">
-                <ed-button id="controls" text="Open token controls" disabled></ed-button>
+                <ed-button id="sync" type="submit" variant="primary" text="Connect this tab"></ed-button>
+                <ed-button id="stop" text="Stop this tab"></ed-button>
               </ed-cluster>
-            </ed-section>
-
-            <ed-section align="left">
-              <ed-heading slot="header" tagName="h2">Allowed sites</ed-heading>
-              <ed-text-passage slot="header"><p>The room is brought back on these sites as synced tabs move around them.</p></ed-text-passage>
-              <ed-stack id="sites" gap="flow"></ed-stack>
-            </ed-section>
-          </ed-stack>
-        </ed-layout-container>
-      </ed-main>
-    </ed-page>
+            </ed-stack>
+          </form>
+          <ed-toggle id="every-theme" label="Edit across all themes" checked><span slot="off">Edit across all themes</span></ed-toggle>
+          <section aria-labelledby="sites-title">
+            <ed-heading enhance><h2 id="sites-title">Connected sites</h2></ed-heading>
+            <ul id="sites"></ul>
+            <p id="sites-empty">No connected sites.</p>
+          </section>
+          <ed-cluster gap="inline">
+            <ed-button id="controls" size="sm" text="Open in a window"></ed-button>
+            <ed-button id="stop-all" size="sm" text="Stop all tabs"></ed-button>
+          </ed-cluster>
+          <details id="permissions"><summary>Site permissions</summary>
+            <ed-stack gap="inline">
+              <ed-select-field id="allowed" label="Allowed site"></ed-select-field>
+              <ed-button id="forget" size="sm" text="Forget site"></ed-button>
+            </ed-stack>
+          </details>
+        </ed-stack>
+      </section>
+    </main>
   </body>
 </html>

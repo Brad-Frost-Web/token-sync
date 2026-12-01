@@ -221,3 +221,16 @@ test('an oversized POST gets a 413, as the Cloudflare relay answers', localOnly,
   const res = await fetch(`${relay.http}/rooms`, { method: 'POST', body: JSON.stringify({ room: 'x'.repeat(5000) }) });
   assert.equal(res.status, 413);
 });
+
+test('the presenter key, and only the key, may change a room’s allowlist (#37)', async (t) => {
+  const { createRelayServer } = await import('../node/server.js');
+  const relay = createRelayServer({ flushMs: 0 });
+  await new Promise((resolve) => relay.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.server.address().port}`;
+  const { room, presenterKey } = await (await fetch(`${base}/rooms`, { method: 'POST', body: JSON.stringify({ allow: ['--a'] }) })).json();
+  const put = (body) => fetch(`${base}/rooms/${room}`, { method: 'PUT', body: JSON.stringify(body) });
+  assert.equal((await put({ presenterKey: 'nope', allow: ['--ed-*'] })).status, 403);
+  assert.equal((await put({ presenterKey, allow: ['--ed-*'] })).status, 200);
+  assert.equal((await put({ presenterKey, allow: ['bad'] })).status, 400);
+});

@@ -11,3 +11,11 @@ class_name = "TokenSyncRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TokenSyncRoom"]
+
+# The phone remote and the presenter page (#37), built by `npm run relay:site`.
+# /remote/?room=<code> is the audience link; /remote/presenter is Brad's console.
+[assets]
+directory = "./site"
+
+[vars]
+MAX_SOCKETS_PER_IP = "30"

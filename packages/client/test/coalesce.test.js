@@ -84,3 +84,19 @@ test('a send that throws keeps the values for the next try', () => {
     mock.timers.reset();
   }
 });
+
+test('reset discards queued edits and lets the same value be sent again', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const sent = [];
+    const edits = createCoalescer((props) => sent.push(props), { timers: timers() });
+    edits.push({ '--x': '1px' });
+    edits.push({ '--x': '2px' });
+    edits.forget();
+    mock.timers.tick(200);
+    edits.push({ '--x': '1px' });
+    assert.deepEqual(sent, [{ '--x': '1px' }, { '--x': '1px' }]);
+  } finally {
+    mock.timers.reset();
+  }
+});

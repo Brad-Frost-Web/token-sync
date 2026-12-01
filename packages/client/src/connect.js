@@ -20,6 +20,7 @@ import { createBroadcastTransport, createLocalTransport } from './transports.js'
  *   onChange?: (info: { props: Record<string, string>, changed: string[], message: object, locked: boolean }) => void,
  *   onError?: (info: { errors: string[], message: unknown }) => void,
  *   keyFor?: (key: string) => string,
+ *   baseline?: {key: string, recognizes(value: string): boolean, covers(key: string): boolean},
  *   inScope?: (scope: string) => boolean,
  * }} options `inScope` says whether this page wears a theme; by default, a
  *   theme is worn when <html> carries its class (as Eddie applies themes).
@@ -36,7 +37,7 @@ function pageWears(scope) {
   return classes ? classes.contains(scope) : true;
 }
 
-export function connect({ room, transport = 'broadcast', role = 'source', presenter = typeof transport === 'string', applier, onChange = () => {}, onError = () => {}, keyFor = null, inScope = pageWears }) {
+export function connect({ room, transport = 'broadcast', role = 'source', presenter = typeof transport === 'string', applier, onChange = () => {}, onError = () => {}, keyFor = null, baseline = null, inScope = pageWears }) {
   if (!isRoom(room)) throw new Error(`token-sync: "${room}" is not a valid room code`);
   const state = createRoomState();
   const warnedScopes = new Set();
@@ -65,13 +66,15 @@ export function connect({ room, transport = 'broadcast', role = 'source', presen
     if (message.room !== room) return;
     // A request for the room's state: the transport or the relay answers it.
     if (isSnapshotRequest(message)) return;
-    const before = state.props(inScope);
+    const before = state.props(inScope, baseline);
     const outcome = state.apply(message);
     if (!outcome.applied) return;
-    const shown = state.props(inScope);
+    const shown = state.props(inScope, baseline);
     // Only what this page shows counts as changed here: an edit for another
     // theme is kept, for answering, but changes nothing on this page.
-    const changed = outcome.changed.filter((key) => before[key] !== shown[key]);
+    // A baseline can hide or reveal an unchanged value by timestamp alone.
+    const candidates = baseline ? new Set([...Object.keys(before), ...Object.keys(shown)]) : outcome.changed;
+    const changed = [...candidates].filter((key) => before[key] !== shown[key]);
     if (!changed.length && (message.op === 'set' || message.op === 'snapshot')) {
       if (message.scope && message.scope !== '*' && !inScope(message.scope.toLowerCase()) && !warnedScopes.has(message.scope)) {
         warnedScopes.add(message.scope);
@@ -90,7 +93,7 @@ export function connect({ room, transport = 'broadcast', role = 'source', presen
   const html = inScope === pageWears ? globalThis.document?.documentElement : null;
   const themeWatch =
     applier && html && typeof globalThis.MutationObserver === 'function'
-      ? new globalThis.MutationObserver(() => applier.render(state.props(inScope)))
+      ? new globalThis.MutationObserver(() => applier.render(state.props(inScope, baseline)))
       : null;
   themeWatch?.observe(html, { attributes: true, attributeFilter: ['class'] });
 
@@ -119,7 +122,7 @@ export function connect({ room, transport = 'broadcast', role = 'source', presen
     reset: () => presenterOnly('reset'),
     lock: () => presenterOnly('lock'),
     unlock: () => presenterOnly('unlock'),
-    props: () => state.props(inScope),
+    props: () => state.props(inScope, baseline),
     get locked() {
       return state.locked;
     },

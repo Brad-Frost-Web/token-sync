@@ -89,9 +89,19 @@ npm run relay
 ```
 
 1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, and pick `dist/extension/`. (Reload it there after rebuilding.)
-2. Open a site, open the extension's popup, and enter a relay room code from test 3 or 4 and the relay (`http://127.0.0.1:8787`).
-3. Select **Preview this tab in the room**, and allow the site when Chrome asks.
+2. Open a site, open the extension’s **Settings**, and enter a relay room code from test 3 or 4 and the relay (`http://127.0.0.1:8787`).
+3. Select **Connect this tab**, and allow the site when Chrome asks.
 4. Send changes from the source page (opened with `?relay=http://127.0.0.1:8787`, in the same room), the phone remote or the CLI.
+
+### Several live products and the full token editor
+
+Use one Chrome profile. Rebuild the extension, then click its reload button in `chrome://extensions`. Start the demo and relay as above. Open the [relay source](http://127.0.0.1:4321/demo/source.html?relay=http://127.0.0.1:8787) once and keep it open for **Reset every tab**.
+
+On the first product, open Token Sync → **Settings**, enter the room code and select **Connect this tab**. On additional products use **Settings → Add this tab**. Allow each site when Chrome asks. Select **Back to editor**. The green dot means the room is connected. Edit a color directly, use **Find a token** to edit an individual property, or open **Theme** for Eddie’s grouped controls. Settings lists the currently connected sites. For an editor that stays visible when you focus a product, use **Settings → Open in a window**.
+
+For a whole-theme check, open **Theme**, choose **Southleft**, then **BFW Dark**. With **Edit across all themes** enabled, every extension-connected product previews the selection. Reopen the popup or reload a connected product to check that it picks up the active theme. Use **Reset every tab** on the source page to restore each site’s original styling.
+
+For an individual token check, try `--ed-theme-color-background-default` with `#d8eaff` on bradfrost.com and atomicdesigncourse.com. Add more product tabs to the same room. Each page shows the tokens its CSS uses. **Stop this tab** restores just that product. **Reset every tab** in the original source restores all connected pages and keeps them in the room.
 
 ## 7. Theme scope (2 minutes)
 

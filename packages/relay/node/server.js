@@ -14,23 +14,38 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { isRoom } from '../../protocol/src/index.js';
-import { createRelayRoom, generatePresenterKey, generateRoomCode } from '../src/room.js';
+import { checkAllow, createRelayRoom, generatePresenterKey, generateRoomCode } from '../src/room.js';
 import { acceptWebSocket } from './websocket.js';
 
 const IDLE_MS = 60 * 60 * 1000;
 
+/** How often a room hands out the sets it has held (#37): 10 a second, faster than a page shows them (3 a second). */
+export const FLUSH_MS = 100;
+
 /**
- * @param {{ idleMs?: number, helloMs?: number, maxBodyBytes?: number, allowOrigin?: string }} [options]
+ * @param {{ idleMs?: number, helloMs?: number, maxBodyBytes?: number, allowOrigin?: string, flushMs?: number, maxRoomPropsPerSecond?: number }} [options]
  *   `allowOrigin`: the CORS origin allowed to create rooms (default `*`: rooms
  *   are anonymous and keys are only ever returned to whoever created the room).
+ *   `flushMs`: 0 sends each set as it lands; above 0, rooms batch (see room.js).
  */
-export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBytes = 1024, allowOrigin = '*' } = {}) {
+export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBytes = 4096, allowOrigin = '*', flushMs = FLUSH_MS, maxRoomPropsPerSecond = 5000 } = {}) {
   /** @type {Map<string, { core: ReturnType<typeof createRelayRoom>, sockets: Set<{ send(t: string): void, client: object }>, idle?: NodeJS.Timeout }>} */
   const rooms = new Map();
-  const cors = { 'access-control-allow-origin': allowOrigin, 'access-control-allow-headers': 'content-type' };
+  const cors = { 'access-control-allow-origin': allowOrigin, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
   const json = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json', ...cors }).end(JSON.stringify(body));
 
-  function createRoom(requested) {
+  /** Send frames from the room core to whoever they're for. */
+  function deliver(entry, outbound, sender) {
+    for (const { to, frame } of outbound) {
+      const out = JSON.stringify(frame);
+      if (to === 'sender') sender?.send(out);
+      else for (const other of entry.sockets) if (other.client.ready && (to === 'all' || !other.client.quiet)) other.send(out);
+    }
+  }
+
+  function createRoom(requested, allowList) {
+    const allow = checkAllow(allowList);
+    if (!allow.ok) return { status: 400, body: { error: allow.error } };
     let room = requested;
     if (room === undefined) {
       do room = generateRoomCode();
@@ -39,11 +54,17 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
     if (!isRoom(room)) return { status: 400, body: { error: 'room must be 1–64 letters, digits or hyphens' } };
     if (rooms.has(room)) return { status: 409, body: { error: 'that room already exists' } };
     const presenterKey = generatePresenterKey();
-    const entry = { core: createRelayRoom({ room, presenterKey }), sockets: new Set() };
+    const entry = { core: createRelayRoom({ room, presenterKey, allow: allow.allow, batch: flushMs > 0, maxRoomPropsPerSecond }), sockets: new Set() };
+    if (flushMs > 0) entry.flusher = setInterval(() => entry.core.pending && deliver(entry, entry.core.flush()), flushMs).unref();
     rooms.set(room, entry);
-    entry.idle = setTimeout(() => rooms.delete(room), idleMs).unref();
+    entry.idle = setTimeout(() => drop(room), idleMs).unref();
 
     return { status: 201, body: { room, presenterKey } };
+  }
+
+  function drop(room) {
+    clearInterval(rooms.get(room)?.flusher);
+    rooms.delete(room);
   }
 
   const server = createServer((req, res) => {
@@ -63,18 +84,41 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
       req.on('end', () => {
         if (tooLarge) return;
         let requested;
+        let allow;
         try {
-          requested = body ? JSON.parse(body).room : undefined;
+          ({ room: requested, allow } = body ? JSON.parse(body) ?? {} : {});
         } catch {
           return json(res, 400, { error: 'body must be JSON' });
         }
-        const { status, body: out } = createRoom(requested);
+        const { status, body: out } = createRoom(requested, allow);
         json(res, status, out);
       });
 
       return;
     }
     const match = /^\/rooms\/([^/]+)$/.exec(pathname);
+    if (req.method === 'PUT' && match) {
+      // A presenter re-opening a room sends its current allowlist (#37).
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return json(res, 400, { error: 'body must be JSON' });
+        }
+        const entry = rooms.get(match[1]);
+        if (!entry) return json(res, 404, { error: 'no such room' });
+        if (!entry.core.isPresenterKey(parsed?.presenterKey)) return json(res, 403, { error: 'only the presenter may change the allowlist' });
+        const allow = checkAllow(parsed?.allow);
+        if (!allow.ok) return json(res, 400, { error: allow.error });
+        entry.core.setAllow(allow.allow);
+        json(res, 200, { room: match[1], allow: allow.allow });
+      });
+
+      return;
+    }
     if (req.method === 'GET' && match) {
       return rooms.has(match[1]) ? json(res, 200, { room: match[1] }) : json(res, 404, { error: 'no such room' });
     }
@@ -99,15 +143,11 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
     const client = entry.core.connect();
     const peer = acceptWebSocket(req, socket, head, {
       onMessage(text) {
-        for (const { to, frame } of entry.core.receive(client, text)) {
-          const out = JSON.stringify(frame);
-          if (to === 'sender') peer.send(out);
-          else for (const other of entry.sockets) if (other.client.ready) other.send(out);
-        }
+        deliver(entry, entry.core.receive(client, text), peer);
       },
       onClose() {
         entry.sockets.delete(member);
-        if (entry.sockets.size === 0) entry.idle = setTimeout(() => rooms.delete(match[1]), idleMs).unref();
+        if (entry.sockets.size === 0) entry.idle = setTimeout(() => drop(match[1]), idleMs).unref();
       },
     });
     if (!peer) return;
@@ -121,7 +161,10 @@ export function createRelayServer({ idleMs = IDLE_MS, helloMs = 10000, maxBodyBy
   /** Stop listening and drop every open socket. */
   function close() {
     for (const socket of connections) socket.destroy();
-    for (const entry of rooms.values()) clearTimeout(entry.idle);
+    for (const entry of rooms.values()) {
+      clearTimeout(entry.idle);
+      clearInterval(entry.flusher);
+    }
     server.close();
   }
 

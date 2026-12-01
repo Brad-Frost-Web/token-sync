@@ -114,9 +114,40 @@ test('on an Eddie page, the extension expands contract knobs like the Eddie drop
   assert.equal(page.props.get('--ed-theme-button-primary-color-background-default'), '#1b4dd8');
 });
 
+test('preset selection, a later override, reselecting and stopping restore the right values', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  const key = '--ed-demo-color';
+  const page = fakePage();
+  page.props.set(key, 'navy');
+  t.after(() => globalThis.tokenSyncExtension?.leave());
+  startContent({ ...page, presets: { southleft: { [key]: 'white' } } });
+  page.send({ kind: 'config', room: 'detach' });
+  function set(props, ts) {
+    page.send({ kind: 'msg', msg: { v: 1, room: 'detach', op: 'set', from: 'controller', props, ts } });
+    t.mock.timers.tick(400);
+  }
+  set({ '--token-sync-eddie-theme': 'southleft' }, 1);
+  assert.equal(page.props.get(key), 'white');
+  set({ [key]: 'green' }, 2);
+  assert.equal(page.props.get(key), 'green');
+  set({ '--token-sync-eddie-theme': 'southleft' }, 3);
+  assert.equal(page.props.get(key), 'white');
+  set({ [key]: 'green' }, 4);
+  assert.equal(page.props.get(key), 'green');
+  page.send({ kind: 'stop' });
+  assert.equal(page.props.get(key), 'navy');
+});
+
 test('the built content script carries no drop-in autostart', async () => {
-  const { bundle } = await import('../../../tools/bundle.js');
-  const { fileURLToPath } = await import('node:url');
-  const built = bundle(fileURLToPath(new URL('../src/content-entry.js', import.meta.url)));
-  assert.doesNotMatch(built, /TOKEN_SYNC_MANUAL_START|DOMContentLoaded/);
+  const { buildExtension } = await import('../build.js');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const out = mkdtempSync(join(tmpdir(), 'token-sync-content-'));
+  try {
+    buildExtension(out);
+    assert.doesNotMatch(readFileSync(join(out, 'content.js'), 'utf8'), /TOKEN_SYNC_MANUAL_START|DOMContentLoaded/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });

@@ -198,9 +198,13 @@ export function createBroadcastTransport({ room, clock = createClock(), getSnaps
  *   onStatus?: (status: { state: 'connecting' | 'open' | 'closed', presenter: boolean }) => void,
  *   onRelayError?: (message: string) => void,
  *   maxQueue?: number,
+ *   quiet?: boolean,
  * }} options `url` is the room's socket, e.g. wss://relay.example/rooms/detach/socket
+ *   `quiet`: this connection only sends (a phone remote in a big room). The
+ *   relay gives it the room at hello, and resets and locks, but not every
+ *   other sender's changes.
  */
-export function createRemoteTransport({ url, presenterKey, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onRelayError = () => {}, maxQueue = 100 }) {
+export function createRemoteTransport({ url, presenterKey, quiet = false, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onRelayError = () => {}, maxQueue = 100 }) {
   if (typeof WebSocketImpl !== 'function') throw new Error('token-sync: WebSocket is not available here');
   const listeners = new Set();
   let queue = [];
@@ -220,7 +224,7 @@ export function createRemoteTransport({ url, presenterKey, WebSocketImpl = globa
     status('connecting');
     socket = new WebSocketImpl(url);
     socket.addEventListener('open', () => {
-      socket.send(JSON.stringify(presenterKey ? { kind: 'hello', key: presenterKey } : { kind: 'hello' }));
+      socket.send(JSON.stringify({ kind: 'hello', ...(presenterKey ? { key: presenterKey } : {}), ...(quiet ? { quiet: true } : {}) }));
     });
     socket.addEventListener('message', (event) => {
       let frame;

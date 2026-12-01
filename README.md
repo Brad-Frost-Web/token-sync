@@ -55,17 +55,17 @@ For sites you can't add a script to and where a bookmarklet is blocked, there's 
 npm run build:extension   # writes dist/extension/
 ```
 
-Load `dist/extension/` unpacked: `chrome://extensions` → Developer mode → **Load unpacked**. Open the popup on a tab, enter a room code and relay, and choose **Preview this tab in the room**. Then open the popup on each other tab you want in the room and choose **Add this tab to the room**.
+Load `dist/extension/` unpacked: `chrome://extensions` → Developer mode → **Load unpacked**. Open **Settings** in the popup, enter a room code and relay, and choose **Connect this tab**. On additional products choose **Settings → Add this tab**.
 
 **Tested in Chrome. Built for Firefox, but not yet tried there.** The manifest carries what Firefox 128+ needs (`background.scripts`, a gecko id), and the popup asks for permission the way Firefox requires. To try it: `about:debugging` → This Firefox → **Load Temporary Add-on** → `dist/extension/manifest.json`.
 
 - **Rooms live on a relay.** The extension joins rooms on a relay, so the room can hold phones and other machines. A room that lives inside the extension and spans tabs on different sites with no network (FEATURE-SPEC Flow B) is #20.
 - **As many tabs as you like, all at once.** Every tab you add joins the same room over the background's one relay connection, and each change reaches all of them in the same turn, so three, five or seven sites side by side repaint together. **Stop this tab** takes one out and its page goes back to how it was; **Stop every tab** ends the preview. Choosing a different room moves the preview there, and the tabs in the old room stop.
-- **Only sites you allow.** The first preview on a site asks the browser for permission for that one site (no blanket "all sites" grant). The site joins the room's allowed list, and as the tab moves between allowed sites the room comes back on every page. The popup lists the allowed sites, and removing one also gives back its permission.
+- **Only sites you allow.** The first preview on a site asks the browser for permission for that one site (no blanket "all sites" grant). The site joins the room's allowed list, and as the tab moves between allowed sites the room comes back on every page. Settings lists live sites. Saved permissions can be revoked under **Site permissions**.
 - **The background holds the relay connection**, so a page's Content Security Policy can't block it. The synced page sends a heartbeat that keeps the background awake. If the browser stops the background anyway, the page reconnects, and the restarted background replays the room. The page runs only the applier, with the same guardrails as the drop-in, including hold <kbd>\</kbd> to compare.
 - **On Eddie pages it brings Eddie's contract**, as the Eddie drop-in does: `contract:` knobs expand and stay legible, and what was nudged shows in the page's own `ed-toast` when the page defines one (the content script runs in an isolated world and can't register components; otherwise it goes to the console). The content script carries the adapter, about 118 KB, on every allowed site.
 - **The popup is built from Eddie**, bundled in from the pinned packages, because MV3 forbids remote code.
-- **The whole token set, from the extension.** **Open token controls** in the popup opens a window running Eddie's theme customizer (`ed-r-theme-customizer`, `behavior="controller"`, from the pinned `eddie-recipes` CDN build) as a source for the room: theme, every semantic colour, buttons, fonts, borders, radius, shadows, environment, Random and Reset. It joins the room on the relay directly, so a change reaches every tab previewing the room, in this browser or on another machine. It says how many tabs in this browser are listening. **Send to every site, whatever its theme** (on by default) sends each edit to every theme (`scope: "*"`), so products wearing different Eddie themes side by side all follow; switch it off to send only to pages wearing the theme picked in the customizer.
+- **Edit in the popup.** Pick a token or open **Theme** for Eddie’s grouped controls. A green dot indicates a connected room. Under **Settings**, manage connected sites, edit across themes, or choose **Open in a window** for a persistent editor.
 
 `npm run extension:smoke` loads the built extension into real Chrome over the DevTools protocol. It checks that the extension loads, its service worker starts, and the popup renders Eddie.
 
@@ -125,6 +125,25 @@ The remote is an Eddie page that joins the room as a controller. Anyone holding 
 - **One known gap:** Eddie's colour swatches and slider thumb are smaller than the spec's 44 px phone target. They meet WCAG 2.5.8's 24 px. That's filed upstream (#16, Brad-Frost-Web/eddie-design-system#2457) rather than patched over with custom CSS.
 
 Eddie's theme customizer can drive a room too (eddie-design-system#2447). It isn't in an Eddie release yet: `npm run eddie:develop` builds Eddie's develop branch locally, and <http://127.0.0.1:4321/demo/customizer.html> hosts it as a controller. See [TESTING.md](TESTING.md).
+## Audience mode: a crowd on phones, changes only on your screen (#37)
+
+For a talk, the hosted relay serves the audience page and a presenter console from its own origin:
+
+- **Audience link:** `https://<relay>/?room=<code>` redirects to `/remote/theme?room=<code>`: Eddie's full theme customizer (pick any theme, Random, every control), opened on load, joined to the room as a quiet controller. Every edit is sent for every theme (`*`); choosing a theme sends its name (`--token-sync-eddie-theme`), which the extension expands from the themes it carries. The simpler three-control remote is still at `/remote/?room=<code>`.
+- **Presenter console:** `https://<relay>/remote/presenter`. **Open the room** creates it with the audience allowlist (`--ed-*`, `contract:*`, `--token-sync-eddie-theme`) and keeps the presenter key in that browser. Reopening the room reclaims it and brings its allowlist up to date (`PUT /rooms/<room>` with the key). **Reset everything** and **Pause the audience** (lock) live there.
+- **Your screen:** connect your product tabs with the extension (room `<code>`, relay `https://<relay>`). Only tabs in the room change; nobody else's view of the sites does. **Stop every tab** in the extension ends the preview at once.
+
+What keeps a thousand phones safe:
+
+- Phones say hello as `quiet`: at hello they get only the lock, then resets and locks, never each other's changes.
+- The room batches: sets land at once and go out merged to listeners every 100 ms. A page shows at most 3 changes a second anyway.
+- Each connection is held to 20 messages a second. The room accepts at most 5,000 audience properties a second (a Random is about 80, a slider 1) and drops the rest silently.
+- The allowlist keeps the audience to Eddie's tokens. Every value still passes the protocol's checks. The presenter may set anything.
+- One address may hold 30 sockets in a room (`MAX_SOCKETS_PER_IP` in `wrangler.toml` vars).
+- The room's state is written to storage at most once a second, not per message.
+
+`npm run relay:load -- --relay <url> --phones 1100 [--rate 4] [--props 2]` opens that many phones that send for the whole run, and reports what a display received, how late, and whether a reset reached every phone. Against `wrangler dev` on a MacBook: sliders (4 a second, 2 props) and Random (1 a second, 82 props) from 1,100 phones both held at 10 merged frames a second to the display, p95 under 20 ms, and a reset reached all 1,100.
+
 ## From your token files: the CLI
 
 ```bash

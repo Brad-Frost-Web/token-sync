@@ -202,3 +202,21 @@ test('scope: theme ids match without case', () => {
   assert.equal(state.props((scope) => scope === 'bfw')['--brand'], 'green');
   assert.equal(state.has('--brand', 'Bfw'), true);
 });
+
+test('a scoped preset supersedes earlier edits and preserves later edits through catch-up', () => {
+  const room = createRoomState();
+  const layer = { key: '--preset', recognizes: (id) => id === 'dark', covers: (key) => key.startsWith('--ed-') };
+  const dark = (scope) => scope === 'dark';
+  room.apply(set({ '--ed-color': 'red', '--brand': 'gold' }, 1));
+  room.apply({ ...set({ '--preset': 'dark', '--ed-radius': '2px' }, 3), scope: 'dark' });
+  const expected = { '--brand': 'gold', '--preset': 'dark', '--ed-radius': '2px' };
+  assert.deepEqual(room.props(dark, layer), expected);
+  assert.deepEqual(room.props(() => false, layer), { '--ed-color': 'red', '--brand': 'gold' });
+  const joiner = createRoomState();
+  for (const msg of room.snapshotMessages('r', { asSets: true })) joiner.apply(msg);
+  assert.deepEqual(joiner.props(dark, layer), expected);
+  joiner.apply(set({ '--ed-color': 'red' }, 4));
+  assert.equal(joiner.props(dark, layer)['--ed-color'], 'red');
+  joiner.apply(op('reset', 5));
+  assert.deepEqual(joiner.props(dark, layer), {});
+});

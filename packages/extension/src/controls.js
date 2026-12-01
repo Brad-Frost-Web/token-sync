@@ -5,8 +5,11 @@
 // other. Opened from the popup with the room and relay in its URL; it's an
 // extension page, so no web page can open it or choose its relay.
 
-import { isRoom } from '../../protocol/src/index.js';
+import { checkValue, inferType, isRoom } from '../../protocol/src/index.js';
 import { createRemoteTransport } from '../../client/src/transports.js';
+import { createCoalescer } from '../../client/src/coalesce.js';
+import { connect } from '../../client/src/connect.js';
+import { PRESET_KEY, presetLayer } from './preset.js';
 import { socketUrl } from './hub.js';
 
 /**
@@ -46,54 +49,179 @@ export function scopeTo(transport, everyTheme) {
   });
 }
 
-/** What the status line says. */
-export function controlsStatus({ room, state, error, tabs }) {
-  if (state === 'open') {
-    const listening = tabs === 0 ? 'No tab in this browser is previewing it yet' : `${tabs} tab${tabs === 1 ? '' : 's'} in this browser ${tabs === 1 ? 'is' : 'are'} previewing it`;
-
-    return `Sending to room “${room}”. ${listening}; tabs on other machines in the room follow too.`;
-  }
-  if (state === 'connecting') return `Joining room “${room}”…`;
-
-  return `Lost the relay${error ? ` (${error})` : ''}. Trying again…`;
+/** The native color input needs six digits; Eddie's hex field also accepts three. */
+export function pickerHex(value) {
+  if (/^#[0-9a-f]{3}$/i.test(value)) return '#' + [...value.slice(1)].map((digit) => digit + digit).join('');
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : '';
 }
 
-export async function startControls({ chrome = globalThis.chrome, document = globalThis.document, location = globalThis.location } = {}) {
+/** One editor instance for the toolbar and the detached window. */
+export async function createEditor(onConnection) {
   const $ = (id) => document.getElementById(id);
-  const settings = controlsSettings(location.search);
-  if (!settings.ok) {
-    $('status').textContent = settings.error;
-
-    return;
-  }
-  let everyTheme = true;
-  let connection = { state: 'connecting', error: null };
-  let tabs = 0;
-  const render = () => {
-    const text = controlsStatus({ room: settings.room, ...connection, tabs });
-    if ($('status').textContent !== text) $('status').textContent = text;
-  };
-  const transport = createRemoteTransport({
-    url: settings.socket,
-    onStatus: ({ state }) => ((connection = { ...connection, state }), render()),
-    onRelayError: (error) => ((connection = { ...connection, error }), render()),
-  });
-  $('every-theme').addEventListener('change', (event) => (everyTheme = event.detail?.checked ?? $('every-theme').checked));
-
-  await customElements.whenDefined('ed-r-theme-customizer');
+  const token = $('token');
+  const value = $('value');
   const customizer = $('customizer');
-  customizer.remoteTransport = scopeTo(transport, () => everyTheme);
-  customizer.room = settings.room;
+  const response = await fetch('tokens.json');
+  if (!response.ok) throw new Error('The token catalog could not be loaded.');
+  const themes = await response.json();
+  const names = [...new Set(Object.values(themes).flat())].sort();
+  await Promise.all(['ed-select-field', 'ed-text-field', 'ed-color-picker', 'ed-r-theme-customizer'].map((tag) => customElements.whenDefined(tag)));
+  let session;
+  let target = '';
+  let connection = 'closed';
+  let dirty = false;
+  let selection = '--ed-theme-color-background-default';
+  const theme = () => Object.keys(themes).find((name) => document.documentElement.classList.contains(name)) ?? 'bfw';
+  const scope = () => $('every-theme').checked ? '*' : theme();
+  const ready = () => session && !session.locked && connection === 'open';
+  const edits = createCoalescer((props) => {
+    if (ready()) session.set(props, { scope: scope() });
+  }, { deduplicate: false });
+  function availability() {
+    $('apply').disabled = !token.value || !ready();
+    $('swatch').disabled = !ready();
+    customizer.inert = !ready();
+  }
+  function readValue() {
+    const name = token.value;
+    const current = session?.props()[name] ?? getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    value.value = current;
+    value.isError = false;
+    dirty = false;
+    const hex = pickerHex(current);
+    if ($('swatch-row').hidden === Boolean(hex)) $('manual').open = !hex;
+    $('swatch-row').hidden = !hex;
+    if (hex) {
+      const styles = getComputedStyle(document.documentElement);
+      const palette = ['default', 'brand', 'accent-2', 'accent-3', 'accent-4', 'accent-5'].map((role) => {
+        const color = pickerHex(styles.getPropertyValue(`--ed-theme-color-background-${role}`).trim());
+        return { value: color, color, label: role.replace('-', ' ') };
+      });
+      $('swatch').palette = palette.filter((item) => item.color);
+      $('swatch').value = hex;
+    }
+    availability();
+  }
+  function filter() {
+    const query = String($('filter').value ?? '').trim().toLowerCase();
+    const matches = names.filter((name) => name.includes(query));
+    token.items = matches;
+    token.value = matches.includes(selection) ? selection : (matches[0] ?? '');
+    readValue();
+    $('token-status').textContent = matches.length ? '' : 'No matching tokens.';
+  }
+  $('filter').addEventListener('input', filter);
+  token.addEventListener('change', () => {
+    selection = token.value;
+    readValue();
+    $('token-status').textContent = '';
+  });
+  value.addEventListener('input', () => { dirty = true; });
+  $('every-theme').addEventListener('change', () => edits.forget());
+  const colorChanged = (event) => {
+    const color = pickerHex(event.detail?.value);
+    if (ready() && token.value && color) {
+      value.value = color;
+      edits.push({ [token.value]: color });
+    }
+  };
+  $('swatch').addEventListener('input', colorChanged);
+  $('swatch').addEventListener('change', colorChanged);
+  $('token-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!token.value || !ready()) return;
+    const next = value.value.trim();
+    const original = getComputedStyle(document.documentElement).getPropertyValue(token.value);
+    const check = checkValue(next, inferType(original));
+    value.isError = !check.ok;
+    if (!check.ok) {
+      $('token-status').textContent = check.reason;
+      return;
+    }
+    dirty = false;
+    edits.forget();
+    session.set({ [token.value]: next }, { scope: scope() });
+    $('token-status').textContent = 'Applied.';
+  });
+  new MutationObserver(() => { edits.forget(); if (!dirty) readValue(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  // The recipe's outbound delta must start at the new preset, including
+  // when this editor is only catching up to a selection made elsewhere.
+  function syncCustomizerBaseline() {
+    customizer.syncPublishDamper.cancel();
+    customizer.syncPublished = customizer.buildExportData().overrides;
+    return customizer.syncPublished;
+  }
+  function showPublishedTheme(selected) {
+    customizer.selectTheme(selected);
+    syncCustomizerBaseline();
+    // ed-select-field retains its explicit value as items refresh.
+    const field = customizer.shadowRoot.querySelector('ed-select-field[label="Theme"]');
+    if (field) field.value = selected;
+  }
+  // The pinned Eddie recipe applies a named preset locally, then publishes
+  // only edited overrides. Its select field emits a non-bubbling change.
+  customizer.shadowRoot.addEventListener('change', (event) => {
+    if (!event.target.matches?.('ed-select-field[label="Theme"]') || !ready()) return;
+    const selected = event.target.value;
+    const editor = session;
+    queueMicrotask(() => {
+      if (editor !== session || !ready()) return;
+      edits.forget();
+      const base = theme();
+      const props = { [PRESET_KEY]: base };
+      // Saved/sandbox selections can carry edits on top of a stock preset.
+      const overrides = syncCustomizerBaseline();
+      if (!Object.hasOwn(themes, selected)) Object.assign(props, overrides);
+      session.set(props, { scope: scope() });
+    });
+  }, true);
+  $('manual').open = true;
+  filter();
 
-  // How many tabs here are listening, from the background.
-  const count = () =>
-    chrome.runtime
-      .sendMessage({ type: 'status' })
-      .then(({ session } = {}) => {
-        tabs = session?.room === settings.room ? (session.tabIds?.length ?? 0) : 0;
-        render();
-      })
-      .catch(() => {});
-  await count();
-  setInterval(count, 1500);
+  return (room, relay) => {
+    const socket = room && relay ? socketUrl(relay, room) : '';
+    if (socket === target) return;
+    target = socket;
+    edits.forget();
+    session?.close();
+    session = null;
+    customizer.room = '';
+    customizer.remoteTransport = null;
+    // A stored sandbox belongs to this browser. Start from the room before
+    // letting the customizer publish edits for a newly opened connection.
+    showPublishedTheme('bfw');
+    connection = 'closed';
+    onConnection(connection);
+    readValue();
+    if (!socket) return;
+    const transport = createRemoteTransport({
+      url: socket,
+      onStatus: ({ state }) => {
+        if (target !== socket) return;
+        connection = state;
+        onConnection(state);
+        availability();
+      },
+      onRelayError: (message) => { if (target === socket) $('token-status').textContent = message; },
+    });
+    session = connect({
+      room, transport, role: 'controller', baseline: presetLayer(themes),
+      onChange: ({ changed, message, props }) => {
+        // Reopen a popup on the room's selected base, without emitting a new
+        // selection. The outbound bridge only listens for an actual UI change.
+        if (message.op === 'reset' || changed.includes(PRESET_KEY)) {
+          const selected = props[PRESET_KEY] ?? 'bfw';
+          if (Object.hasOwn(themes, selected) && (theme() !== selected || message.op === 'reset')) {
+            showPublishedTheme(selected);
+          }
+          if (!dirty) readValue();
+        }
+        if (message.op === 'reset' || message.op === 'lock') edits.forget();
+        if (!dirty && (message.op === 'reset' || changed.includes(token.value))) readValue();
+        availability();
+      },
+    });
+    customizer.remoteTransport = scopeTo(transport, () => $('every-theme').checked);
+    customizer.room = room;
+  };
 }

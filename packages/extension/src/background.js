@@ -11,12 +11,20 @@ const hub = createHub({ chrome: globalThis.chrome });
 const ready = hub.restore().catch(() => {});
 const after = (fn) => (...args) => ready.then(() => fn(...args));
 
+// Serialize membership and storage updates when several windows join together.
+let settled = ready;
+function enqueue(operation) {
+  const result = settled.then(operation);
+  settled = result.catch(() => {});
+  return result;
+}
+
 chrome.runtime.onConnect.addListener(after((port) => hub.onPortConnect(port)));
 chrome.tabs.onUpdated.addListener(after((tabId, info, tab) => hub.onTabUpdated(tabId, info, tab)));
-chrome.tabs.onRemoved.addListener(after((tabId) => hub.onTabRemoved(tabId)));
-chrome.permissions.onAdded.addListener(after((permissions) => hub.onPermissionsAdded(permissions)));
+chrome.tabs.onRemoved.addListener((tabId) => enqueue(() => hub.onTabRemoved(tabId)));
+chrome.permissions.onAdded.addListener((permissions) => enqueue(() => hub.onPermissionsAdded(permissions)));
 chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  ready.then(() => hub.onMessage(request, sender)).then(reply, (error) => reply({ error: error.message }));
+  enqueue(() => hub.onMessage(request, sender)).then(reply, (error) => reply({ error: error.message }));
 
   return true; // reply asynchronously
 });

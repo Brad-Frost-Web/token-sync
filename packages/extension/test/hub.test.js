@@ -338,3 +338,36 @@ test('a session saved by the one-tab version is picked up as a room of one', asy
   assert.deepEqual(hub.session, { room: 'detach', relay: 'https://r.example', tabIds: [7] });
   assert.deepEqual(chrome.injected, [7]);
 });
+
+test('permission prompts for two products can complete in either order', async () => {
+  const chrome = fakeChrome({ granted: [] });
+  const hub = createHub({ chrome, createTransport: fakeTransport().create });
+  for (const tabId of [1, 2]) {
+    await hub.onMessage({ type: 'sync', tabId, url: tabs[tabId], room: 'demo', relay: 'https://relay.example' });
+  }
+  for (const id of [2, 1]) {
+    const origin = new URL(tabs[id]).origin + '/*';
+    chrome.grant(origin);
+    await hub.onPermissionsAdded({ origins: [origin] });
+  }
+  assert.deepEqual(hub.session.tabIds, [2, 1]);
+});
+
+test('settings lists unique live origins and drops an origin when its last port disconnects', async () => {
+  const chrome = fakeChrome();
+  const hub = createHub({ chrome, createTransport: fakeTransport().create });
+  const ports = [];
+  for (const tabId of [1, 7]) {
+    await hub.sync({ tabId, url: tabs[tabId], room: 'demo', relay: 'https://relay.example' });
+    const port = fakePort(tabId);
+    port.sender.url = tabs[tabId];
+    await hub.onPortConnect(port);
+    ports.push(port);
+  }
+  const sites = async () => (await hub.onMessage({ type: 'status' })).sites;
+  assert.deepEqual(await sites(), ['https://bradfrost.com']);
+  ports[0].drop();
+  assert.deepEqual(await sites(), ['https://bradfrost.com']);
+  ports[1].drop();
+  assert.deepEqual(await sites(), []);
+});
