@@ -25,7 +25,9 @@ export function socketUrl(relay, room) {
   const url = new URL(relay);
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('the relay must be an http(s) URL');
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/rooms/${encodeURIComponent(room)}/socket`;
+  // A pasted audience link (…/remote/theme?room=x) means the relay at its origin.
+  const base = url.pathname.replace(/\/remote(\/.*)?$/, '').replace(/\/+$/, '');
+  url.pathname = `${base}/rooms/${encodeURIComponent(room)}/socket`;
   url.search = '';
   url.hash = '';
 
