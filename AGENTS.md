@@ -1,6 +1,6 @@
 # AGENTS.md — Brad Frost Web build rules (experiment)
 
-<!-- bfw-process 0.27.0 · synced 2026-12-15 · generated file: edit via the canonical repo and `bfw-process sync`, not here -->
+<!-- bfw-process 0.28.0 · synced 2026-12-25 · generated file: edit via the canonical repo and `bfw-process sync`, not here -->
 
 This is a BFW experiment: built to learn from, free to throw away. Four rules still hold, and the rest is one command away.
 
